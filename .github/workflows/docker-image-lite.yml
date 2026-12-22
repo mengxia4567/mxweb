@@ -8,8 +8,6 @@ on:
         required: false
         default: 'latest'
         type: string
-  push:
-    branches: [ main ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -57,7 +55,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/mtvpls/moontvplus-lite
+          images: ghcr.io/mengxia4567/moontvplus-lite
           tags: |
             type=raw,value=${{ steps.version.outputs.version }}
             type=raw,value=${{ github.event.inputs.tag || 'latest' }}
@@ -71,9 +69,9 @@ jobs:
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           tags: |
-            ghcr.io/mtvpls/moontvplus-lite:${{ steps.version.outputs.version }}
-            ghcr.io/mtvpls/moontvplus-lite:${{ github.event.inputs.tag || 'latest' }}
-          outputs: type=image,name=ghcr.io/mtvpls/moontvplus-lite,name-canonical=true,push=true
+            ghcr.io/mengxia4567/moontvplus-lite:${{ steps.version.outputs.version }}
+            ghcr.io/mengxia4567/moontvplus-lite:${{ github.event.inputs.tag || 'latest' }}
+          outputs: type=image,name=ghcr.io/mengxia4567/moontvplus-lite,name-canonical=true,push=true
 
       - name: Export digest
         run: |
@@ -122,9 +120,9 @@ jobs:
         working-directory: /tmp/digests
         run: |
           docker buildx imagetools create \
-            -t ghcr.io/mtvpls/moontvplus-lite:${{ steps.version.outputs.version }} \
-            -t ghcr.io/mtvpls/moontvplus-lite:${{ github.event.inputs.tag || 'latest' }} \
-            $(printf 'ghcr.io/mtvpls/moontvplus-lite@sha256:%s ' *)
+            -t ghcr.io/mengxia4567/moontvplus-lite:${{ steps.version.outputs.version }} \
+            -t ghcr.io/mengxia4567/moontvplus-lite:${{ github.event.inputs.tag || 'latest' }} \
+            $(printf 'ghcr.io/mengxia4567/moontvplus-lite@sha256:%s ' *)
 
   cleanup-untagged:
     runs-on: ubuntu-latest
@@ -135,7 +133,7 @@ jobs:
         uses: dataaxiom/ghcr-cleanup-action@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          owner: mtvpls
+          owner: mengxia4567
           package: moontvplus-lite
           delete-untagged: true
           validate: true

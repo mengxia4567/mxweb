@@ -159,11 +159,11 @@ export default function TVBoxBridgeDeployDialog({
               </h3>
               <ol className='list-decimal space-y-3 pl-5'>
                 <li className='space-y-2'>
-                  <p>在管理页填写 MoonTVPlus 服务端可访问的桥接地址，例如：</p>
+                  <p>在管理页填写个人观影服务端可访问的桥接地址，例如：</p>
                   <pre className='overflow-x-auto rounded-lg bg-gray-100 p-3 text-xs text-gray-900 dark:bg-gray-800 dark:text-gray-100'>
                     <code>http://服务器IP:8787</code>
                   </pre>
-                  <p>如果 MoonTVPlus 与桥接位于同一 Docker 网络，也可填写：</p>
+                  <p>如果个人观影服务端与桥接位于同一 Docker 网络，也可填写：</p>
                   <pre className='overflow-x-auto rounded-lg bg-gray-100 p-3 text-xs text-gray-900 dark:bg-gray-800 dark:text-gray-100'>
                     <code>http://tvbox-bridge:8787</code>
                   </pre>

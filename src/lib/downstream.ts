@@ -21,6 +21,25 @@ interface ApiSearchItem {
 }
 
 /**
+ * 兼容 CMS 的分集地址：
+ * 1. 直接以 .m3u8 结尾的地址；
+ * 2. 分享页地址（如 https://host/play/<token>），实际流为 <地址>/index.m3u8。
+ */
+function normalizeEpisodeUrl(raw: string): string | null {
+  const epUrl = (raw || '').trim();
+  if (!epUrl) return null;
+  if (epUrl.endsWith('.m3u8')) return epUrl;
+  if (
+    /^https?:\/\//i.test(epUrl) &&
+    !/\.(mp4|flv|mkv)($|[?#])/i.test(epUrl) &&
+    !(epUrl.split('?')[0].split('/').pop() || '').includes('.')
+  ) {
+    return epUrl.replace(/[?#].*$/, '').replace(/\/+$/, '') + '/index.m3u8';
+  }
+  return null;
+}
+
+/**
  * 通用的带缓存搜索函数
  */
 async function searchWithCache(
@@ -86,12 +105,12 @@ async function searchWithCache(
           const title_url_array = url.split('#');
           title_url_array.forEach((title_url: string) => {
             const episode_title_url = title_url.split('$');
-            if (
-              episode_title_url.length === 2 &&
-              episode_title_url[1].endsWith('.m3u8')
-            ) {
-              matchTitles.push(episode_title_url[0]);
-              matchEpisodes.push(episode_title_url[1]);
+            if (episode_title_url.length === 2) {
+              const epUrl = normalizeEpisodeUrl(episode_title_url[1]);
+              if (epUrl) {
+                matchTitles.push(episode_title_url[0]);
+                matchEpisodes.push(epUrl);
+              }
             }
           });
           if (matchEpisodes.length > episodes.length) {
@@ -252,12 +271,12 @@ export async function getDetailFromApi(
       const title_url_array = url.split('#');
       title_url_array.forEach((title_url: string) => {
         const episode_title_url = title_url.split('$');
-        if (
-          episode_title_url.length === 2 &&
-          episode_title_url[1].endsWith('.m3u8')
-        ) {
-          matchTitles.push(episode_title_url[0]);
-          matchEpisodes.push(episode_title_url[1]);
+        if (episode_title_url.length === 2) {
+          const epUrl = normalizeEpisodeUrl(episode_title_url[1]);
+          if (epUrl) {
+            matchTitles.push(episode_title_url[0]);
+            matchEpisodes.push(epUrl);
+          }
         }
       });
       if (matchEpisodes.length > episodes.length) {
@@ -337,12 +356,12 @@ export async function getDetailFromApiV2(
       const titleUrlArray = url.split('#');
       titleUrlArray.forEach((titleUrl: string) => {
         const episodeTitleUrl = titleUrl.split('$');
-        if (
-          episodeTitleUrl.length === 2 &&
-          episodeTitleUrl[1].endsWith('.m3u8')
-        ) {
-          matchTitles.push(episodeTitleUrl[0]);
-          matchEpisodes.push(episodeTitleUrl[1]);
+        if (episodeTitleUrl.length === 2) {
+          const epUrl = normalizeEpisodeUrl(episodeTitleUrl[1]);
+          if (epUrl) {
+            matchTitles.push(episodeTitleUrl[0]);
+            matchEpisodes.push(epUrl);
+          }
         }
       });
       if (matchEpisodes.length > episodes.length) {
