@@ -21,6 +21,66 @@ import { yellowWords } from '@/lib/yellow';
 
 export const runtime = 'nodejs';
 
+const SOURCE_SEARCH_TIMEOUT_MS = 8000;
+const TITLE_TRAILER_PATTERN = /(预告|预告片|花絮|片段|抢先看|先导片)/;
+
+function normalizeMatchTitle(input: string): string {
+  return (input || '')
+    .toLowerCase()
+    .replace(/[\s\u3000·•・\-–—_.,，。!！?？:：'"“”‘’()（）[\]【】]/g, '');
+}
+
+/** 按归一化标题收窄 /api/search 结果（用于播放页：避免把 11MB 全量结果发给客户端） */
+function filterResultsByMatchTitle(results: any[], matchTitle: string): any[] {
+  const target = normalizeMatchTitle(matchTitle);
+  if (!target) return results;
+
+  const bestBySource = new Map<
+    string,
+    { item: any; score: number; episodes: number; trailer: boolean; exact: boolean }
+  >();
+  let hasExact = false;
+
+  for (const result of results) {
+    const title = typeof result?.title === 'string' ? result.title : '';
+    const normalized = normalizeMatchTitle(title);
+    if (!normalized) continue;
+    const exact = normalized === target;
+    if (exact) hasExact = true;
+    if (!exact && !normalized.includes(target) && !target.includes(normalized)) {
+      continue;
+    }
+
+    const episodes = Array.isArray(result.episodes) ? result.episodes.length : 0;
+    const trailer = TITLE_TRAILER_PATTERN.test(title);
+    let score = exact ? 1000 : 500 - Math.min(450, Math.abs(normalized.length - target.length) * 10);
+    if (trailer) score -= 350;
+    score += Math.min(20, episodes);
+
+    const source = String(result.source || '');
+    const previous = bestBySource.get(source);
+    if (
+      !previous ||
+      score > previous.score ||
+      (score === previous.score && episodes > previous.episodes)
+    ) {
+      bestBySource.set(source, { item: result, score, episodes, trailer, exact });
+    }
+  }
+
+  let candidates = Array.from(bestBySource.values()).filter((c) =>
+    hasExact ? c.exact : true,
+  );
+  if (candidates.length === 0) return [];
+  const nonTrailer = candidates.filter((c) => !c.trailer);
+  if (nonTrailer.length > 0) candidates = nonTrailer;
+
+  candidates.sort(
+    (a, b) => b.score - a.score || b.episodes - a.episodes,
+  );
+  return candidates.map((c) => c.item);
+}
+
 export async function GET(request: NextRequest) {
   const authInfo = getAuthInfoFromCookie(request);
   if (!authInfo || !authInfo.username) {
@@ -31,6 +91,7 @@ export async function GET(request: NextRequest) {
   const query = searchParams.get('q');
   const specialOnly = searchParams.get('special') === '1';
   const privateOnly = searchParams.get('privateOnly') === '1';
+  const matchTitle = searchParams.get('matchTitle');
 
   if (!query) {
     const cacheTime = await getCacheTime();
@@ -123,7 +184,7 @@ export async function GET(request: NextRequest) {
         }
       })(),
       new Promise<any[]>((_, reject) =>
-        setTimeout(() => reject(new Error(`${embyConfig.name} timeout`)), 20000)
+        setTimeout(() => reject(new Error(`${embyConfig.name} timeout`)), SOURCE_SEARCH_TIMEOUT_MS)
       ),
     ]).catch((error) => {
       console.error(`[Search] 搜索 ${embyConfig.name} 超时:`, error);
@@ -181,7 +242,7 @@ export async function GET(request: NextRequest) {
           }
         })(),
         new Promise<any[]>((_, reject) =>
-          setTimeout(() => reject(new Error('OpenList timeout')), 20000)
+          setTimeout(() => reject(new Error('OpenList timeout')), SOURCE_SEARCH_TIMEOUT_MS)
         ),
       ]).catch((error) => {
         console.error('[Search] 搜索 OpenList 超时:', error);
@@ -194,7 +255,7 @@ export async function GET(request: NextRequest) {
     Promise.race([
       searchFromApi(site, query),
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`${site.name} timeout`)), 20000)
+        setTimeout(() => reject(new Error(`${site.name} timeout`)), SOURCE_SEARCH_TIMEOUT_MS)
       ),
     ]).catch((err) => {
       console.warn(`搜索失败 ${site.name}:`, err.message);
@@ -243,7 +304,7 @@ export async function GET(request: NextRequest) {
         }
       })(),
       new Promise<any[]>((_, reject) =>
-        setTimeout(() => reject(new Error(`${script.name} timeout`)), 20000)
+        setTimeout(() => reject(new Error(`${script.name} timeout`)), SOURCE_SEARCH_TIMEOUT_MS)
       ),
     ]).catch((error) => {
       console.error(`[Search] 搜索脚本 ${script.name} 超时:`, error);
@@ -307,6 +368,10 @@ export async function GET(request: NextRequest) {
       ...result,
       weight: result.weight ?? (weightMap.get(result.source) ?? 0),
     }));
+
+    if (matchTitle) {
+      flattenedResults = filterResultsByMatchTitle(flattenedResults, matchTitle);
+    }
 
     if (!config.SiteConfig.DisableYellowFilter) {
       flattenedResults = flattenedResults.filter((result) => {

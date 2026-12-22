@@ -66,10 +66,7 @@ export async function GET(request: NextRequest) {
     const tmdbReverseProxy = config.SiteConfig.TMDBReverseProxy;
 
     if (!tmdbApiKey) {
-      return NextResponse.json(
-        { error: 'TMDB API Key 未配置' },
-        { status: 500 }
-      );
+      return NextResponse.json({ recommendations: [] });
     }
 
     let tmdbId: number;

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { getConfig } from '@/lib/config';
 import { isMusicSource, lxGetJson, unwrapLxArray } from '@/lib/music-v2';
 import { badRequest, internalError } from '@/lib/music-v2-api';
 
@@ -10,6 +11,14 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const source = searchParams.get('source') || 'kw';
     if (!isMusicSource(source)) return badRequest('不支持的音源');
+
+    const config = await getConfig();
+    if (!config.MusicConfig?.Enabled) {
+      return NextResponse.json({
+        success: true,
+        data: { list: [], source, errors: [] },
+      });
+    }
 
     const fallbackSources = [source, 'kg', 'kw', 'tx', 'wy', 'mg'].filter(
       (item, index, arr) => arr.indexOf(item) === index

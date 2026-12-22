@@ -5861,7 +5861,8 @@ function PlayPageClient() {
       }
 
       try {
-        const cacheKey = `search_cache_${query.trim()}${isSpecialSourceContext() ? '_special' : ''}`;
+        const matchTitle = (videoTitleRef.current || query).trim();
+        const cacheKey = `search_cache_${query.trim()}_${matchTitle}${isSpecialSourceContext() ? '_special' : ''}`;
         const cached = sessionStorage.getItem(cacheKey);
         if (!cached) return null;
 
@@ -5882,7 +5883,8 @@ function PlayPageClient() {
       if (typeof window === 'undefined' || !query.trim()) return;
 
       try {
-        const cacheKey = `search_cache_${query.trim()}${isSpecialSourceContext() ? '_special' : ''}`;
+        const matchTitle = (videoTitleRef.current || query).trim();
+        const cacheKey = `search_cache_${query.trim()}_${matchTitle}${isSpecialSourceContext() ? '_special' : ''}`;
         const payload: SearchCachePayload = {
           status: 'complete',
           results,
@@ -5940,8 +5942,11 @@ function PlayPageClient() {
         }
 
         // 没有缓存或只有 partial 缓存时，重新请求完整搜索结果
+        const matchTitle = (videoTitleRef.current || query).trim();
         const response = await fetch(
-          appendSpecialSourceParam(`/api/search?q=${encodeURIComponent(query.trim())}`)
+          appendSpecialSourceParam(
+            `/api/search?q=${encodeURIComponent(query.trim())}&matchTitle=${encodeURIComponent(matchTitle)}`
+          )
         );
         if (!response.ok) {
           throw new Error('搜索失败');
@@ -6044,9 +6049,7 @@ function PlayPageClient() {
 
         setLoadingStage('ready');
         setLoadingMessage('✨ 准备就绪，即将开始播放...');
-        setTimeout(() => {
-          setLoading(false);
-        }, 500);
+        setLoading(false);
         return;
       }
 
@@ -6415,10 +6418,7 @@ function PlayPageClient() {
         });
       }
 
-      // 短暂延迟让用户看到完成状态
-      setTimeout(() => {
-        setLoading(false);
-      }, 1000);
+      setLoading(false);
     };
 
     initAll();
