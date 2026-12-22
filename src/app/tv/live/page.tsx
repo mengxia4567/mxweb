@@ -29,7 +29,11 @@ type LastLiveChannel = {
 const TV_LIVE_LAST_CHANNEL_KEY = 'tv_live_last_channel';
 
 function normalizeChannelName(name: string) {
-  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+  return name
+    .trim()
+    .replace(/\s*[·・-]\s*备(?:用)?\d*$/, '')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
 }
 
 function getLogoUrl(logo?: string, source?: string) {
