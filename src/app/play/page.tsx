@@ -3733,7 +3733,7 @@ function PlayPageClient() {
         }
 
         testPhase = '媒体测速';
-        const mediaTimeoutMs = 6000;
+        const mediaTimeoutMs = 4000;
         const mediaStartedAt = performance.now();
         const mediaAddress = new URL(episodeUrl, window.location.origin);
         logLinePreference('媒体测速开始', {
@@ -3835,27 +3835,45 @@ function PlayPageClient() {
 
     const quickResults = await new Promise<MaybeSourceTestResult[]>((resolve) => {
       const results: Array<MaybeSourceTestResult | undefined> = new Array(testEntries.length);
+      const quickStartedAt = performance.now();
+      const QUICK_RESOLVE_GRACE_MS = 2500;
       let nextIndex = 0;
       let activeCount = 0;
       let completedCount = 0;
       let topCompletedCount = 0;
       let topSuccessCount = 0;
+      let anySuccessCount = 0;
       let settled = false;
+      let graceTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const finish = (settledResults: MaybeSourceTestResult[]) => {
+        if (settled) return;
+        settled = true;
+        if (graceTimer) {
+          clearTimeout(graceTimer);
+          graceTimer = null;
+        }
+        resolve(settledResults);
+      };
 
       const maybeResolve = () => {
         if (settled) return;
 
-        if (topCompletedCount === topPriorityTotal && topSuccessCount > 0) {
-          settled = true;
-          resolve(
+        const elapsed = performance.now() - quickStartedAt;
+        const topPriorityDone =
+          topCompletedCount === topPriorityTotal && topSuccessCount > 0;
+        // 有可用源后最多再等 2.5 秒；不再让慢源/超时源把首播拖到十几秒。
+        const graceExpired = elapsed >= QUICK_RESOLVE_GRACE_MS && anySuccessCount > 0;
+
+        if (topPriorityDone || graceExpired) {
+          finish(
             results.filter((result) => result !== undefined) as MaybeSourceTestResult[]
           );
           return;
         }
 
         if (completedCount === testEntries.length) {
-          settled = true;
-          resolve(results as MaybeSourceTestResult[]);
+          finish(results as MaybeSourceTestResult[]);
           return;
         }
 
@@ -3874,6 +3892,14 @@ function PlayPageClient() {
               results[currentIndex] = result;
               completedCount += 1;
 
+              if (
+                result &&
+                !result.testResult.hasError &&
+                !result.testResult.unsupported
+              ) {
+                anySuccessCount += 1;
+              }
+
               if (topPriorityKeys.has(sourceKey)) {
                 topCompletedCount += 1;
                 if (result && !result.testResult.hasError && !result.testResult.unsupported) {
@@ -3888,6 +3914,7 @@ function PlayPageClient() {
         }
       };
 
+      graceTimer = setTimeout(maybeResolve, QUICK_RESOLVE_GRACE_MS);
       maybeResolve();
     });
 

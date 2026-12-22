@@ -42,6 +42,15 @@ interface HomeModule {
   order: number;
 }
 
+interface HomeLoadingState {
+  hotMovies: boolean;
+  hotDuanju: boolean;
+  bangumiCalendar: boolean;
+  hotTvShows: boolean;
+  hotVarietyShows: boolean;
+  upcomingContent: boolean;
+}
+
 function HomeClient() {
   // 移除了 activeTab 状态，收藏夹功能已移到 UserMenu
   const [hotMovies, setHotMovies] = useState<DoubanItem[]>([]);
@@ -52,7 +61,14 @@ function HomeClient() {
   const [bangumiCalendarData, setBangumiCalendarData] = useState<
     BangumiCalendarData[]
   >([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingModules, setLoadingModules] = useState<HomeLoadingState>({
+    hotMovies: true,
+    hotDuanju: true,
+    bangumiCalendar: true,
+    hotTvShows: true,
+    hotVarietyShows: true,
+    upcomingContent: true,
+  });
   const { announcement, announcementDisplayMode } = useSite();
   // 首页模块配置状态
   const [homeModules, setHomeModules] = useState<HomeModule[]>([
@@ -386,6 +402,15 @@ function HomeClient() {
   useEffect(() => {
     const CACHE_DURATION = 60 * 60 * 1000; // 1小时
 
+    const setModuleLoading = (
+      moduleId: keyof HomeLoadingState,
+      isLoading: boolean
+    ) => {
+      setLoadingModules((prev) =>
+        prev[moduleId] === isLoading ? prev : { ...prev, [moduleId]: isLoading }
+      );
+    };
+
     const getCache = (key: string) => {
       try {
         const cached = localStorage.getItem(key);
@@ -415,21 +440,30 @@ function HomeClient() {
     const duanjuCache = getCache('homepage_duanju');
     const upcomingCache = getCache('homepage_upcoming');
 
-    if (moviesCache?.data) setHotMovies(moviesCache.data);
-    if (tvShowsCache?.data) setHotTvShows(tvShowsCache.data);
-    if (varietyCache?.data) setHotVarietyShows(varietyCache.data);
-    if (bangumiCache?.data) setBangumiCalendarData(bangumiCache.data);
-    if (duanjuCache?.data) setHotDuanju(duanjuCache.data);
-    if (upcomingCache?.data) setUpcomingContent(upcomingCache.data);
-
-    const hasCache =
-      moviesCache ||
-      tvShowsCache ||
-      varietyCache ||
-      bangumiCache ||
-      duanjuCache ||
-      upcomingCache;
-    if (hasCache) setLoading(false);
+    if (moviesCache) {
+      if (moviesCache.data) setHotMovies(moviesCache.data);
+      setModuleLoading('hotMovies', false);
+    }
+    if (tvShowsCache) {
+      if (tvShowsCache.data) setHotTvShows(tvShowsCache.data);
+      setModuleLoading('hotTvShows', false);
+    }
+    if (varietyCache) {
+      if (varietyCache.data) setHotVarietyShows(varietyCache.data);
+      setModuleLoading('hotVarietyShows', false);
+    }
+    if (bangumiCache) {
+      if (bangumiCache.data) setBangumiCalendarData(bangumiCache.data);
+      setModuleLoading('bangumiCalendar', false);
+    }
+    if (duanjuCache) {
+      if (duanjuCache.data) setHotDuanju(duanjuCache.data);
+      setModuleLoading('hotDuanju', false);
+    }
+    if (upcomingCache) {
+      if (upcomingCache.data) setUpcomingContent(upcomingCache.data);
+      setModuleLoading('upcomingContent', false);
+    }
 
     const needsRefresh =
       !moviesCache ||
@@ -445,117 +479,130 @@ function HomeClient() {
       !upcomingCache ||
       upcomingCache.expired;
 
-    if (needsRefresh) {
-      (async () => {
-        try {
-          const [
-            moviesData,
-            tvShowsData,
-            varietyShowsData,
-            bangumiCalendarData,
-          ] = await Promise.all([
-            getDoubanCategories({
-              kind: 'movie',
-              category: '热门',
-              type: '全部',
-            }).catch((error) => {
-              console.error('获取热门电影数据失败:', error);
-              return null;
-            }),
-            getDoubanCategories({
-              kind: 'tv',
-              category: 'tv',
-              type: 'tv',
-            }).catch((error) => {
-              console.error('获取热门剧集数据失败:', error);
-              return null;
-            }),
-            getDoubanCategories({
-              kind: 'tv',
-              category: 'show',
-              type: 'show',
-            }).catch((error) => {
-              console.error('获取热门综艺数据失败:', error);
-              return null;
-            }),
-            GetBangumiCalendarData().catch((error) => {
-              console.error('获取新番放送数据失败:', error);
-              return [];
-            }),
-          ]);
-
-          if (moviesData?.code === 200) {
-            setHotMovies(moviesData.list);
-            if (moviesData.list && moviesData.list.length > 0) {
-              setCache('homepage_movies', moviesData.list);
-            }
+    const loadHotMovies = async () => {
+      try {
+        const moviesData = await getDoubanCategories({
+          kind: 'movie',
+          category: '热门',
+          type: '全部',
+        });
+        if (moviesData?.code === 200) {
+          setHotMovies(moviesData.list);
+          if (moviesData.list && moviesData.list.length > 0) {
+            setCache('homepage_movies', moviesData.list);
           }
-          if (tvShowsData?.code === 200) {
-            setHotTvShows(tvShowsData.list);
-            if (tvShowsData.list && tvShowsData.list.length > 0) {
-              setCache('homepage_tvshows', tvShowsData.list);
-            }
-          }
-          if (varietyShowsData?.code === 200) {
-            setHotVarietyShows(varietyShowsData.list);
-            if (varietyShowsData.list && varietyShowsData.list.length > 0) {
-              setCache('homepage_variety', varietyShowsData.list);
-            }
-          }
-          setBangumiCalendarData(bangumiCalendarData);
-          if (bangumiCalendarData && bangumiCalendarData.length > 0) {
-            setCache('homepage_bangumi', bangumiCalendarData);
-          }
-
-          try {
-            const duanjuResponse = await fetch('/api/duanju/recommends');
-            if (duanjuResponse.ok) {
-              const duanjuResult = await duanjuResponse.json();
-              if (
-                duanjuResult.code === 200 &&
-                duanjuResult.data &&
-                duanjuResult.data.length > 0
-              ) {
-                setHotDuanju(duanjuResult.data);
-                setCache('homepage_duanju', duanjuResult.data);
-              }
-            }
-          } catch (error) {
-            console.error('获取热播短剧数据失败:', error);
-          }
-
-          try {
-            const response = await fetch('/api/tmdb/upcoming');
-            if (response.ok) {
-              const result = await response.json();
-              if (
-                result.code === 200 &&
-                result.data &&
-                result.data.length > 0
-              ) {
-                const sorted = [...result.data].sort((a, b) => {
-                  const dateA = new Date(
-                    a.release_date || '9999-12-31'
-                  ).getTime();
-                  const dateB = new Date(
-                    b.release_date || '9999-12-31'
-                  ).getTime();
-                  return dateA - dateB;
-                });
-                setUpcomingContent(sorted);
-                setCache('homepage_upcoming', sorted);
-              }
-            }
-          } catch (error) {
-            console.error('获取TMDB即将上映数据失败:', error);
-          }
-
-          setLoading(false);
-        } catch (error) {
-          console.error('获取推荐数据失败:', error);
-          setLoading(false);
         }
-      })();
+      } catch (error) {
+        console.error('获取热门电影数据失败:', error);
+      } finally {
+        setModuleLoading('hotMovies', false);
+      }
+    };
+
+    const loadHotTvShows = async () => {
+      try {
+        const tvShowsData = await getDoubanCategories({
+          kind: 'tv',
+          category: 'tv',
+          type: 'tv',
+        });
+        if (tvShowsData?.code === 200) {
+          setHotTvShows(tvShowsData.list);
+          if (tvShowsData.list && tvShowsData.list.length > 0) {
+            setCache('homepage_tvshows', tvShowsData.list);
+          }
+        }
+      } catch (error) {
+        console.error('获取热门剧集数据失败:', error);
+      } finally {
+        setModuleLoading('hotTvShows', false);
+      }
+    };
+
+    const loadHotVarietyShows = async () => {
+      try {
+        const varietyShowsData = await getDoubanCategories({
+          kind: 'tv',
+          category: 'show',
+          type: 'show',
+        });
+        if (varietyShowsData?.code === 200) {
+          setHotVarietyShows(varietyShowsData.list);
+          if (varietyShowsData.list && varietyShowsData.list.length > 0) {
+            setCache('homepage_variety', varietyShowsData.list);
+          }
+        }
+      } catch (error) {
+        console.error('获取热门综艺数据失败:', error);
+      } finally {
+        setModuleLoading('hotVarietyShows', false);
+      }
+    };
+
+    const loadBangumiCalendar = async () => {
+      try {
+        const data = await GetBangumiCalendarData();
+        setBangumiCalendarData(data);
+        if (data && data.length > 0) {
+          setCache('homepage_bangumi', data);
+        }
+      } catch (error) {
+        console.error('获取新番放送数据失败:', error);
+      } finally {
+        setModuleLoading('bangumiCalendar', false);
+      }
+    };
+
+    const loadHotDuanju = async () => {
+      try {
+        const duanjuResponse = await fetch('/api/duanju/recommends');
+        if (duanjuResponse.ok) {
+          const duanjuResult = await duanjuResponse.json();
+          if (
+            duanjuResult.code === 200 &&
+            duanjuResult.data &&
+            duanjuResult.data.length > 0
+          ) {
+            setHotDuanju(duanjuResult.data);
+            setCache('homepage_duanju', duanjuResult.data);
+          }
+        }
+      } catch (error) {
+        console.error('获取热播短剧数据失败:', error);
+      } finally {
+        setModuleLoading('hotDuanju', false);
+      }
+    };
+
+    const loadUpcomingContent = async () => {
+      try {
+        const response = await fetch('/api/tmdb/upcoming');
+        if (response.ok) {
+          const result = await response.json();
+          if (result.code === 200 && result.data && result.data.length > 0) {
+            const sorted = [...result.data].sort((a, b) => {
+              const dateA = new Date(a.release_date || '9999-12-31').getTime();
+              const dateB = new Date(b.release_date || '9999-12-31').getTime();
+              return dateA - dateB;
+            });
+            setUpcomingContent(sorted);
+            setCache('homepage_upcoming', sorted);
+          }
+        }
+      } catch (error) {
+        console.error('获取TMDB即将上映数据失败:', error);
+      } finally {
+        setModuleLoading('upcomingContent', false);
+      }
+    };
+
+    if (needsRefresh) {
+      void loadHotMovies();
+      void loadHotTvShows();
+      void loadHotVarietyShows();
+      void loadBangumiCalendar();
+      void loadHotDuanju();
+      void loadUpcomingContent();
     }
   }, []);
 
@@ -583,7 +630,7 @@ function HomeClient() {
               </Link>
             </div>
             <ScrollableRow>
-              {loading
+              {loadingModules.hotMovies
                 ? Array.from({ length: 8 }).map((_, index) => (
                     <div
                       key={index}
@@ -631,7 +678,7 @@ function HomeClient() {
               </Link>
             </div>
             <ScrollableRow>
-              {loading
+              {loadingModules.hotDuanju
                 ? Array.from({ length: 8 }).map((_, index) => (
                     <div
                       key={index}
@@ -686,7 +733,7 @@ function HomeClient() {
               </Link>
             </div>
             <ScrollableRow>
-              {loading
+              {loadingModules.bangumiCalendar
                 ? Array.from({ length: 8 }).map((_, index) => (
                     <div
                       key={index}
@@ -759,7 +806,7 @@ function HomeClient() {
               </Link>
             </div>
             <ScrollableRow>
-              {loading
+              {loadingModules.hotTvShows
                 ? Array.from({ length: 8 }).map((_, index) => (
                     <div
                       key={index}
@@ -806,7 +853,7 @@ function HomeClient() {
               </Link>
             </div>
             <ScrollableRow>
-              {loading
+              {loadingModules.hotVarietyShows
                 ? Array.from({ length: 8 }).map((_, index) => (
                     <div
                       key={index}

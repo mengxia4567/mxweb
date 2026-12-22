@@ -81,6 +81,29 @@ function getUrlSourceType(rawUrl: string): TVPlayerSourceType | 'unknown' {
   return 'unknown';
 }
 
+function findBackupLiveChannel(
+  current: LiveChannel,
+  channels: LiveChannel[]
+): LiveChannel | null {
+  if (current.name.endsWith('·备')) return null;
+
+  const exactBackup = channels.find(
+    (item) => item.id !== current.id && item.name === `${current.name}·备`
+  );
+  if (exactBackup) return exactBackup;
+
+  if (!current.tvgId) return null;
+
+  return (
+    channels.find(
+      (item) =>
+        item.id !== current.id &&
+        item.tvgId === current.tvgId &&
+        item.name.includes('·备')
+    ) || null
+  );
+}
+
 async function resolveLiveUrl(
   rawUrl: string,
   source?: LiveSource | null
@@ -179,6 +202,7 @@ function TVLivePlayClient() {
   const channelHintTimerRef = useRef<number | null>(null);
   const menuKeyTimeRef = useRef(0);
   const backKeyTimeRef = useRef(0);
+  const autoFallbackAttemptedRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -234,6 +258,7 @@ function TVLivePlayClient() {
           list.find((c: LiveChannel) => c.id === needChannel) ||
           list[0] ||
           null;
+        autoFallbackAttemptedRef.current = false;
         setChannel(selected);
         setSelectedGroup(selected?.group || list[0]?.group || '');
       })
@@ -322,7 +347,23 @@ function TVLivePlayClient() {
   }, [muted, volume]);
 
   useEffect(() => {
-    if (!playbackError || !channel || retryCount >= 3) return;
+    if (!playbackError || !channel) return;
+    if (!autoFallbackAttemptedRef.current) {
+      const backupChannel = findBackupLiveChannel(channel, channels);
+      if (backupChannel) {
+        autoFallbackAttemptedRef.current = true;
+        setPlaybackError(false);
+        setVideoUrl('');
+        setVideoType(undefined);
+        setUnsupportedError('');
+        setRetryCount(0);
+        setChannel(backupChannel);
+        setSelectedGroup(backupChannel.group || '其他');
+        return;
+      }
+    }
+
+    if (!source || retryCount >= 3) return;
     const timer = window.setTimeout(() => {
       setRetryCount((value) => value + 1);
       setPlaybackError(false);
@@ -341,7 +382,7 @@ function TVLivePlayClient() {
         );
     }, 2200);
     return () => window.clearTimeout(timer);
-  }, [channel, playbackError, retryCount, source]);
+  }, [channel, channels, playbackError, retryCount, source]);
 
   const groups = useMemo(
     () => Array.from(new Set(channels.map((item) => item.group || '其他'))),
@@ -375,6 +416,9 @@ function TVLivePlayClient() {
 
   const switchChannel = (next: LiveChannel, revealControls = true) => {
     precheckChannel(next);
+    autoFallbackAttemptedRef.current = false;
+    setPlaybackError(false);
+    setRetryCount(0);
     setChannel(next);
     setSelectedGroup(next.group || '其他');
     if (revealControls) setShowPanel(true);
@@ -389,6 +433,8 @@ function TVLivePlayClient() {
   };
 
   const switchSource = (next: LiveSource) => {
+    autoFallbackAttemptedRef.current = false;
+    setRetryCount(0);
     setSource(next);
     setChannel(null);
     setChannels([]);

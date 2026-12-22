@@ -126,7 +126,7 @@ async function fetchWithTimeout(
   proxyUrl: string
 ): Promise<Response> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000); // 10秒超时
+  const timeoutId = setTimeout(() => controller.abort(), 4000); // 4秒超时
 
   // 检查是否使用代理
   const finalUrl =
@@ -183,8 +183,9 @@ function getDoubanProxyConfig(): {
     (window as any).RUNTIME_CONFIG?.DOUBAN_PROXY ||
     '';
   const doubanProxyBackupType =
-    (localStorage.getItem('doubanDataSourceBackup') as DoubanProxyType | null) ||
-    'direct';
+    (localStorage.getItem(
+      'doubanDataSourceBackup'
+    ) as DoubanProxyType | null) || 'cors-proxy-zwei';
   const doubanProxyBackupUrl =
     localStorage.getItem('doubanProxyUrlBackup') || '';
   const primaryConfig = normalizeDoubanProxyConfig(doubanProxyType, doubanProxy);
@@ -356,38 +357,49 @@ export async function fetchDoubanCategories(
   }
 }
 
+async function fetchDoubanCategoriesFromServer(
+  params: DoubanCategoriesParams
+): Promise<DoubanResult> {
+  const { kind, category, type, pageLimit = 20, pageStart = 0 } = params;
+  const response = await fetch(
+    `/api/douban/categories?kind=${kind}&category=${category}&type=${type}&limit=${pageLimit}&start=${pageStart}`
+  );
+  if (!response.ok) {
+    throw new Error(`HTTP error! Status: ${response.status}`);
+  }
+  return response.json();
+}
+
 /**
  * 统一的豆瓣分类数据获取函数，根据代理设置选择使用服务端 API 或客户端代理获取
  */
 export async function getDoubanCategories(
   params: DoubanCategoriesParams
 ): Promise<DoubanResult> {
-  const { kind, category, type, pageLimit = 20, pageStart = 0 } = params;
   const { proxyType, proxyUrl, backupProxyType, backupProxyUrl } =
     getDoubanProxyConfig();
   try {
-    return await requestDoubanWithFallback(
-      { proxyType, proxyUrl },
-      { proxyType: backupProxyType, proxyUrl: backupProxyUrl },
-      async ({ useDirectApi, requestProxyUrl, useTencentCDN, useAliCDN }) => {
-        if (useDirectApi) {
-          const response = await fetch(
-            `/api/douban/categories?kind=${kind}&category=${category}&type=${type}&limit=${pageLimit}&start=${pageStart}`
-          );
-          if (!response.ok) {
-            throw new Error(`HTTP error! Status: ${response.status}`);
+    try {
+      return await requestDoubanWithFallback(
+        { proxyType, proxyUrl },
+        { proxyType: backupProxyType, proxyUrl: backupProxyUrl },
+        async ({ useDirectApi, requestProxyUrl, useTencentCDN, useAliCDN }) => {
+          if (useDirectApi) {
+            return fetchDoubanCategoriesFromServer(params);
           }
-          return response.json();
-        }
 
-        return fetchDoubanCategories(
-          params,
-          requestProxyUrl,
-          useTencentCDN,
-          useAliCDN
-        );
-      }
-    );
+          return fetchDoubanCategories(
+            params,
+            requestProxyUrl,
+            useTencentCDN,
+            useAliCDN
+          );
+        }
+      );
+    } catch (proxyError) {
+      console.warn('[Douban] 主备渠道均失败，回退同源分类接口', proxyError);
+      return await fetchDoubanCategoriesFromServer(params);
+    }
   } catch (error) {
     dispatchDoubanGlobalError('获取豆瓣分类数据失败');
     throw error;

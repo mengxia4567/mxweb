@@ -186,7 +186,7 @@ export const UserMenu: React.FC = () => {
     'cmliussss-cdn-tencent'
   );
   const [doubanDataSourceBackup, setDoubanDataSourceBackup] =
-    useState('direct');
+    useState('cors-proxy-zwei');
   const [animeDataSource, setAnimeDataSource] = useState('direct');
   const [animeDataSourceBackup, setAnimeDataSourceBackup] =
     useState('server-proxy');
@@ -693,7 +693,9 @@ export const UserMenu: React.FC = () => {
       const savedDoubanDataSourceBackup = localStorage.getItem(
         'doubanDataSourceBackup'
       );
-      setDoubanDataSourceBackup(savedDoubanDataSourceBackup || 'direct');
+      setDoubanDataSourceBackup(
+        savedDoubanDataSourceBackup || 'cors-proxy-zwei'
+      );
 
       const savedDoubanProxyUrlBackup = localStorage.getItem(
         'doubanProxyUrlBackup'
@@ -2263,7 +2265,7 @@ export const UserMenu: React.FC = () => {
     setEnableTrailers(false);
     setDoubanProxyUrl(defaultDoubanProxy);
     setDoubanDataSource(defaultDoubanProxyType);
-    setDoubanDataSourceBackup('direct');
+    setDoubanDataSourceBackup('cors-proxy-zwei');
     setDoubanProxyUrlBackup('');
     setAnimeDataSource(defaultAnimeDataSource);
     setAnimeDataSourceBackup('server-proxy');
@@ -2304,7 +2306,7 @@ export const UserMenu: React.FC = () => {
       localStorage.setItem('enableTrailers', 'false');
       localStorage.setItem('doubanProxyUrl', defaultDoubanProxy);
       localStorage.setItem('doubanDataSource', defaultDoubanProxyType);
-      localStorage.setItem('doubanDataSourceBackup', 'direct');
+      localStorage.setItem('doubanDataSourceBackup', 'cors-proxy-zwei');
       localStorage.setItem('doubanProxyUrlBackup', '');
       localStorage.setItem('animeDataSource', defaultAnimeDataSource);
       localStorage.setItem('animeDataSourceBackup', 'server-proxy');
@@ -2458,7 +2460,7 @@ export const UserMenu: React.FC = () => {
         );
         break;
       case 'doubanDataSourceBackup':
-        setDoubanDataSourceBackup('direct');
+        setDoubanDataSourceBackup('cors-proxy-zwei');
         break;
       case 'doubanProxyUrlBackup':
         setDoubanProxyUrlBackup('');
