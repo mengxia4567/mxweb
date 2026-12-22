@@ -1500,7 +1500,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
                 >
                   {/* 集数显示 */}
                   <div
-                    className='bg-black/60 text-white text-[9px] sm:text-xs font-medium px-2 sm:px-3 py-0.5 sm:py-1 rounded-full shadow-md transition-all duration-300 ease-out group-hover:scale-110 backdrop-blur-sm flex items-center justify-center'
+                    className='bg-black/60 text-white text-xs font-medium px-2 sm:px-3 py-0.5 sm:py-1 rounded-full shadow-md transition-all duration-300 ease-out group-hover:scale-110 backdrop-blur-sm flex items-center justify-center'
                     style={
                       {
                         WebkitUserSelect: 'none',
@@ -1521,7 +1521,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
                   {/* 年份显示 */}
                   {displayYear && (
                     <div
-                      className='bg-black/60 text-white text-[9px] sm:text-xs font-medium px-2 sm:px-3 py-0.5 sm:py-1 rounded-full shadow-md transition-all duration-300 ease-out group-hover:scale-110 backdrop-blur-sm flex items-center justify-center'
+                      className='bg-black/60 text-white text-xs font-medium px-2 sm:px-3 py-0.5 sm:py-1 rounded-full shadow-md transition-all duration-300 ease-out group-hover:scale-110 backdrop-blur-sm flex items-center justify-center'
                       style={
                         {
                           WebkitUserSelect: 'none',
@@ -1546,7 +1546,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
               source_name &&
               !cmsData && (
                 <div
-                  className='absolute bottom-1 right-1 sm:bottom-2 sm:right-2'
+                  className='absolute bottom-1 right-1 max-w-[calc(100%-0.5rem)] sm:bottom-2 sm:right-2'
                   style={
                     {
                       WebkitUserSelect: 'none',
@@ -1560,7 +1560,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
                   }}
                 >
                   <span
-                    className={`inline-block border rounded px-1 py-0.5 text-[8px] text-white/90 bg-black/60 ${
+                    className={`block max-w-full truncate border rounded px-1 py-0.5 text-xs text-white/90 bg-black/60 sm:text-[8px] ${
                       actualSource === 'xiaoya'
                         ? 'border-blue-500'
                         : isNetdiskSource(actualSource)

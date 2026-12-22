@@ -911,7 +911,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
   const renderTag = (label: string, className: string) => (
     <span
-      className={`inline-flex items-center rounded-full px-2 py-1 text-[11px] font-medium ${className}`}
+      className={`inline-flex items-center rounded-full px-2 py-1 text-xs font-medium sm:text-[11px] ${className}`}
     >
       {label}
     </span>
@@ -2295,7 +2295,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                   ) : (
                     (() => {
                       const gridClassName =
-                        'justify-start grid grid-cols-3 gap-x-2 gap-y-14 px-0 sm:grid-cols-[repeat(auto-fill,_minmax(11rem,_1fr))] sm:gap-x-8 sm:gap-y-20 sm:px-2';
+                        'justify-start grid grid-cols-2 gap-x-2 gap-y-14 px-0 sm:grid-cols-[repeat(auto-fill,_minmax(11rem,_1fr))] sm:gap-x-8 sm:gap-y-20 sm:px-2';
 
                       const listClassName = 'space-y-4';
 
@@ -2455,6 +2455,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                           <VirtualScrollableGrid
                             key={`search-results-virtual-${viewMode}`}
                             gridClassName={gridClassName}
+                            mobileColumns={2}
                           >
                             {resultChildren}
                           </VirtualScrollableGrid>

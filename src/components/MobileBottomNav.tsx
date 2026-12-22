@@ -2,7 +2,20 @@
 
 'use client';
 
-import { Blend, Cat, Clover, Container, Film, Globe, Home, Star, Tv, TvMinimalPlay, Users } from 'lucide-react';
+import {
+  Blend,
+  Cat,
+  Clover,
+  Container,
+  Film,
+  Globe,
+  Home,
+  LucideIcon,
+  Star,
+  Tv,
+  TvMinimalPlay,
+  Users,
+} from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -16,6 +29,13 @@ interface MobileBottomNavProps {
   activePath?: string;
 }
 
+type MobileNavItem = {
+  icon: LucideIcon;
+  label: string;
+  href: string;
+  ariaLabel?: string;
+};
+
 const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -28,7 +48,7 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
   };
   const currentActive = activePath ?? getCurrentFullPath();
 
-  const [navItems, setNavItems] = useState([
+  const [navItems, setNavItems] = useState<MobileNavItem[]>([
     { icon: Home, label: '首页', href: '/' },
     {
       icon: Film,
@@ -50,18 +70,19 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
       label: '综艺',
       href: '/douban?type=show',
     },
-      {
-        icon: TvMinimalPlay,
-        label: '电视直播',
-        href: '/live',
-      },
+    {
+      icon: TvMinimalPlay,
+      label: '直播',
+      ariaLabel: '电视直播',
+      href: '/live',
+    },
   ]);
 
   useEffect(() => {
     const runtimeConfig = (window as any).RUNTIME_CONFIG;
 
     // 基础导航项（不包括观影室）
-    const items = [
+    const items: MobileNavItem[] = [
       { icon: Home, label: '首页', href: '/' },
       {
         icon: Film,
@@ -87,7 +108,8 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
         ? [
             {
               icon: TvMinimalPlay,
-              label: '电视直播',
+              label: '直播',
+              ariaLabel: '电视直播',
               href: '/live',
             },
           ]
@@ -171,32 +193,37 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
         minHeight: 'calc(3.5rem + env(safe-area-inset-bottom))',
       }}
     >
-      <ul className='flex items-center overflow-x-auto scrollbar-hide'>
+      <ul
+        className='grid w-full items-center'
+        style={{
+          gridTemplateColumns: `repeat(${Math.max(
+            navItems.length,
+            1
+          )}, minmax(0, 1fr))`,
+        }}
+      >
         {navItems.map((item) => {
           const active = isActive(item.href);
           return (
-            <li
-              key={item.href}
-              className='flex-shrink-0'
-              style={{ width: '20vw', minWidth: '20vw' }}
-            >
+            <li key={item.href} className='min-w-0'>
               <Link
                 href={item.href}
                 prefetch={false}
-                className='flex flex-col items-center justify-center w-full h-14 gap-1 text-xs'
+                aria-label={item.ariaLabel ?? item.label}
+                className='flex h-14 w-full min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-xs'
               >
                 <item.icon
-                  className={`h-6 w-6 ${active
+                  className={`h-6 w-6 shrink-0 ${active
                     ? 'text-green-600 dark:text-green-400'
                     : 'text-gray-500 dark:text-gray-400'
                     }`}
                 />
                 <span
-                  className={
+                  className={`max-w-full truncate ${
                     active
                       ? 'text-green-600 dark:text-green-400'
                       : 'text-gray-600 dark:text-gray-300'
-                  }
+                  }`}
                 >
                   {item.label}
                 </span>

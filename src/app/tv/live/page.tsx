@@ -28,6 +28,10 @@ type LastLiveChannel = {
 
 const TV_LIVE_LAST_CHANNEL_KEY = 'tv_live_last_channel';
 
+function normalizeChannelName(name: string) {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 function getLogoUrl(logo?: string, source?: string) {
   if (!logo) return '';
   if (logo.startsWith(`${TVBOX_LIVE_RELAY_PATH}?`)) return logo;
@@ -102,7 +106,6 @@ export default function TVLivePage() {
       const recents = Object.entries(records)
         .filter(([, record]) => record.origin === 'live')
         .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
-        .slice(0, 8)
         .map(([key, record]) => {
           const plus = key.indexOf('+');
           return {
@@ -116,7 +119,6 @@ export default function TVLivePage() {
       const favs = Object.entries(favorites)
         .filter(([, favorite]) => favorite.origin === 'live')
         .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
-        .slice(0, 8)
         .map(([key, favorite]) => {
           const plus = key.indexOf('+');
           return {
@@ -127,7 +129,14 @@ export default function TVLivePage() {
             type: '收藏' as const,
           };
         });
-      setQuickChannels([...favs, ...recents].slice(0, 12));
+      const seenNames = new Set<string>();
+      const dedupedQuickChannels = [...favs, ...recents].filter((item) => {
+        const normalizedName = normalizeChannelName(item.title);
+        if (!normalizedName || seenNames.has(normalizedName)) return false;
+        seenNames.add(normalizedName);
+        return true;
+      });
+      setQuickChannels(dedupedQuickChannels.slice(0, 12));
     });
   }, []);
 
@@ -174,6 +183,15 @@ export default function TVLivePage() {
   const visibleChannels = useMemo(
     () => filteredChannels.slice(0, visibleCount),
     [filteredChannels, visibleCount]
+  );
+  const filteredChannelCount = useMemo(
+    () =>
+      new Set(
+        filteredChannels
+          .map((channel) => normalizeChannelName(channel.name))
+          .filter(Boolean)
+      ).size,
+    [filteredChannels]
   );
 
   return (
@@ -367,7 +385,8 @@ export default function TVLivePage() {
           </aside>
           <section className='min-w-0'>
             <div className='mb-4 text-2xl font-bold text-slate-300'>
-              {selectedGroup} · {filteredChannels.length} 个频道
+              {selectedGroup} · {filteredChannelCount} 个频道 ·{' '}
+              {filteredChannels.length} 条线路
             </div>
             <div className='grid grid-cols-2 gap-4 lg:grid-cols-4'>
               {visibleChannels.map((channel, index) => (
@@ -407,7 +426,7 @@ export default function TVLivePage() {
                 onClick={() => setVisibleCount((v) => v + 120)}
                 className='tv-focusable mx-auto mt-8 block cursor-pointer rounded-3xl bg-white/10 px-10 py-5 text-2xl font-black text-white outline-none focus:ring-4 focus:ring-rose-300'
               >
-                加载更多频道
+                加载更多线路
               </button>
             )}
           </section>

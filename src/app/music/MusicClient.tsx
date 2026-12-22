@@ -798,6 +798,8 @@ export default function MusicClient({ children: _children }: { children?: React.
 
   // 页面加载时恢复播放状态和数据库记录
   useEffect(() => {
+    if (!(window as any).RUNTIME_CONFIG?.MUSIC_ENABLED) return;
+
     const initializePlayState = async () => {
       try {
         const response = await fetch('/api/music/v2/history');

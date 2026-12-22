@@ -2,7 +2,14 @@
 
 import { Film, Loader2, Search } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { addSearchHistory, getSearchHistory } from '@/lib/db.client';
 import {
@@ -42,6 +49,15 @@ type TVSearchDisplayItem = {
   isAggregate: boolean;
 };
 
+interface TVSearchPageProps {
+  searchParams?: Record<string, string | string[] | undefined>;
+}
+
+function getInitialQuery(searchParams?: TVSearchPageProps['searchParams']) {
+  const value = searchParams?.q;
+  return (Array.isArray(value) ? value[0] : value)?.trim() || '';
+}
+
 function getTVDetailUrl(item: TVSearchDisplayItem, query: string) {
   const params = new URLSearchParams({
     title: item.title,
@@ -54,14 +70,16 @@ function getTVDetailUrl(item: TVSearchDisplayItem, query: string) {
   return `/tv/detail?${params.toString()}`;
 }
 
-export default function TVSearchPage() {
-  const [keyword, setKeyword] = useState('');
+export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
+  const initialQuery = getInitialQuery(searchParams);
+  const [keyword, setKeyword] = useState(initialQuery);
   const [history, setHistory] = useState<string[]>([]);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState('');
   const [error, setError] = useState('');
   const firstResultRef = useRef<HTMLButtonElement | null>(null);
+  const autoSearchedQueryRef = useRef('');
   const router = useRouter();
 
   useEffect(() => {
@@ -70,7 +88,7 @@ export default function TVSearchPage() {
       .catch(() => setHistory([]));
   }, []);
 
-  const runSearch = (value: string) => {
+  const runSearch = useCallback((value: string) => {
     const q = value.trim();
     if (!q) return;
     setKeyword(q);
@@ -93,7 +111,19 @@ export default function TVSearchPage() {
         setError(err instanceof Error ? err.message : '搜索失败');
       })
       .finally(() => setLoading(false));
-  };
+  }, []);
+
+  useEffect(() => {
+    const queryFromLocation =
+      typeof window === 'undefined'
+        ? ''
+        : new URLSearchParams(window.location.search).get('q')?.trim() || '';
+    const query = (initialQuery || queryFromLocation).trim();
+    if (!query || autoSearchedQueryRef.current === query) return;
+    autoSearchedQueryRef.current = query;
+    setKeyword(query);
+    runSearch(query);
+  }, [initialQuery, runSearch]);
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
@@ -169,6 +199,8 @@ export default function TVSearchPage() {
           </p>
           <form
             onSubmit={submit}
+            method='get'
+            action='/tv/search'
             className='mt-6 flex flex-col gap-3 sm:flex-row'
           >
             <label className='sr-only' htmlFor='tv-search'>
@@ -176,6 +208,7 @@ export default function TVSearchPage() {
             </label>
             <input
               id='tv-search'
+              name='q'
               autoFocus
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
@@ -293,10 +326,12 @@ export default function TVSearchPage() {
                   {history.slice(0, 20).map((item) => (
                     <button
                       key={item}
+                      type='button'
                       onClick={() => runSearch(item)}
-                      className='tv-focusable min-h-16 cursor-pointer break-words rounded-lg border border-white/[0.08] bg-[#19191b] px-4 py-3 text-xl text-[#ededed] outline-none hover:bg-[#232325]'
+                      title={item}
+                      className='tv-focusable h-[5.5rem] min-w-0 cursor-pointer overflow-hidden rounded-lg border border-white/[0.08] bg-[#19191b] px-4 py-3 text-left text-xl text-[#ededed] outline-none hover:bg-[#232325]'
                     >
-                      {item}
+                      <span className='line-clamp-2 break-words'>{item}</span>
                     </button>
                   ))}
                 </div>

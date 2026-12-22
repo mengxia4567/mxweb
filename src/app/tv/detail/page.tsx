@@ -81,6 +81,15 @@ function sourceKey(item: Pick<SearchResult, 'source' | 'id'>) {
   return item.source + '-' + item.id;
 }
 
+const TV_SOURCE_EMOJI_PATTERN =
+  /(?:[0-9#*]\uFE0F?\u20E3|(?:[\uD83C\uD83D][\uDC00-\uDFFF]|\uD83E[\uDC00-\uDEFF])[\uFE0E\uFE0F]?|[\u231A-\u231B\u23E9-\u23FA\u2600-\u27BF\u2934-\u2935\u2B05-\u2B07\u2B1B-\u2B1C\u2B50\u2B55\u3030\u303D\u3297\u3299][\uFE0E\uFE0F]?|\uFE0E|\uFE0F|\u200D|\u20E3)/g;
+
+function sanitizeTVSourceName(name?: string, fallback = '') {
+  const stripPictographs = (value: string) =>
+    value.replace(TV_SOURCE_EMOJI_PATTERN, '').replace(/\s+/g, ' ').trim();
+  return stripPictographs(name || '') || stripPictographs(fallback) || '播放源';
+}
+
 function sourceStatusRank(info?: SourceTestInfo) {
   if (info?.status === 'ok') return 0;
   if (info?.status === 'unsupported') return 2;
@@ -304,6 +313,12 @@ function TVDetailClient() {
   const expandedSource = sources.find(
     (item) => sourceKey(item) === expandedSourceKey
   );
+  const playbackSourceName = playbackSource
+    ? sanitizeTVSourceName(playbackSource.source_name, playbackSource.source)
+    : '';
+  const expandedSourceName = expandedSource
+    ? sanitizeTVSourceName(expandedSource.source_name, expandedSource.source)
+    : '';
   const favoriteSource = playbackSource?.source;
   const favoriteId = playbackSource?.id;
   favoriteKeyRef.current = playbackSource ? sourceKey(playbackSource) : '';
@@ -719,11 +734,7 @@ function TVDetailClient() {
                 <div className='mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-base text-white/55 md:text-xl'>
                   {releaseDate && <span>{releaseDate}</span>}
                   {detail.vod_remarks && <span>· {detail.vod_remarks}</span>}
-                  {playbackSource && (
-                    <span>
-                      · {playbackSource.source_name || playbackSource.source}
-                    </span>
-                  )}
+                  {playbackSource && <span>· {playbackSourceName}</span>}
                 </div>
                 {overview && (
                   <p className='mt-7 line-clamp-4 max-w-[60rem] text-lg leading-relaxed text-white/75 md:text-xl 2xl:text-2xl'>
@@ -847,7 +858,10 @@ function TVDetailClient() {
                     const expanded = expandedSourceKey === key;
                     const active =
                       playbackSource && sourceKey(playbackSource) === key;
-                    const name = item.source_name || item.source;
+                    const name = sanitizeTVSourceName(
+                      item.source_name,
+                      item.source
+                    );
                     return (
                       <button
                         key={key}
@@ -951,10 +965,7 @@ function TVDetailClient() {
                   <div
                     className='mx-6 mt-2 rounded-3xl border border-white/10 bg-white/[0.06] p-5 sm:mx-12 md:p-6 lg:mx-[5.5vw]'
                     role='group'
-                    aria-label={
-                      (expandedSource.source_name || expandedSource.source) +
-                      ' 的播放线路'
-                    }
+                    aria-label={expandedSourceName + ' 的播放线路'}
                     id={
                       'tv-lines-' +
                       encodeURIComponent(sourceKey(expandedSource))
@@ -963,8 +974,7 @@ function TVDetailClient() {
                     <div className='mb-4 flex items-center justify-between gap-3'>
                       <h3 className='flex items-center gap-2 text-xl font-bold md:text-2xl'>
                         <Layers className='h-6 w-6' aria-hidden='true' />
-                        {expandedSource.source_name || expandedSource.source} ·
-                        播放线路
+                        {expandedSourceName} · 播放线路
                       </h3>
                       <button
                         type='button'
@@ -1052,7 +1062,7 @@ function TVDetailClient() {
                     选集
                   </h2>
                   <span className='text-lg text-white/45'>
-                    {playbackSource?.source_name || playbackSource?.source}
+                    {playbackSourceName}
                     {playbackSource?.activeLine
                       ? ' · ' + playbackSource.activeLine
                       : ''}
