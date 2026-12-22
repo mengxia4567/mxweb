@@ -34,6 +34,7 @@ import {
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { SearchResult } from '@/lib/types';
+import { writeSearchCache } from '@/lib/search-client-cache';
 import {
   appendSpecialSourceParam,
   isSpecialSourceContext,
@@ -182,18 +183,23 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     status: SearchCachePayload['status'] = 'complete'
   ) => {
     if (typeof window === 'undefined') return;
+    let storage: Storage | null = null;
     try {
-      const cacheKey = getCacheKey(query);
-      const payload: SearchCachePayload = {
+      storage = window.sessionStorage;
+    } catch {
+      return;
+    }
+
+    writeSearchCache({
+      storage,
+      key: getCacheKey(query),
+      payload: {
         status,
         results,
         query: query.trim(),
         updatedAt: Date.now(),
-      };
-      sessionStorage.setItem(cacheKey, JSON.stringify(payload));
-    } catch (error) {
-      console.error('Failed to cache results:', error);
-    }
+      },
+    });
   };
 
   const savePartialCacheForPlayback = () => {

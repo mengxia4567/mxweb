@@ -1,6 +1,5 @@
 'use client';
 
-import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
@@ -16,7 +15,60 @@ import { TVCardMenuHandler } from '@/components/tv/TVCard';
 import TVLayout from '@/components/tv/TVLayout';
 import TVRecordMenu from '@/components/tv/TVRecordMenu';
 import TVRow from '@/components/tv/TVRow';
+import TVRowSkeleton from '@/components/tv/TVRowSkeleton';
 import { TVItem, TVSection } from '@/components/tv/types';
+
+type HomeSectionKey =
+  | 'continueWatching'
+  | 'favorites'
+  | 'hotMovies'
+  | 'hotSeries'
+  | 'anime'
+  | 'variety';
+
+const HOME_SECTIONS: Array<{
+  key: HomeSectionKey;
+  title: string;
+  subtitle: string;
+  href?: string;
+}> = [
+  {
+    key: 'continueWatching',
+    title: '继续观看',
+    subtitle: '最近 20 条播放记录',
+  },
+  {
+    key: 'favorites',
+    title: '我的收藏',
+    subtitle: '最近收藏的内容',
+  },
+  {
+    key: 'hotMovies',
+    title: '热门电影',
+    subtitle: '豆瓣热门影片',
+    href: '/tv/movie',
+  },
+  {
+    key: 'hotSeries',
+    title: '热门剧集',
+    subtitle: '豆瓣热门剧集',
+    href: '/tv/series',
+  },
+  {
+    key: 'anime',
+    title: '动漫推荐',
+    subtitle: '新番与经典动画',
+    href: '/tv/anime',
+  },
+  {
+    key: 'variety',
+    title: '综艺推荐',
+    subtitle: '热门综艺节目',
+    href: '/tv/variety',
+  },
+];
+
+const NON_TITLE_CHARACTERS = new RegExp('[^\\p{L}\\p{N}]', 'gu');
 
 async function loadDouban(
   kind: 'movie' | 'tv',
@@ -80,11 +132,41 @@ function recordToItem([key, record]: [string, PlayRecord]): TVItem {
   };
 }
 
+function normalizeRecordTitle(title?: string) {
+  return (title || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(NON_TITLE_CHARACTERS, '');
+}
+
+function recordDedupeKey(record: PlayRecord) {
+  const normalizedTitle =
+    normalizeRecordTitle(record.title) ||
+    (record.title || '').trim().toLowerCase();
+  const year = (record.year || '').trim();
+  const origin = record.origin === 'live' ? 'live' : 'vod';
+  return `${normalizedTitle}\u0000${year}\u0000${origin}`;
+}
+
 function recordsToItems(records: Record<string, PlayRecord>): TVItem[] {
+  const seen = new Set<string>();
   return Object.entries(records)
     .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
+    .filter(([, record]) => {
+      const key = recordDedupeKey(record);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
     .slice(0, 20)
     .map(recordToItem);
+}
+
+function favoritesToItems(favorites: Record<string, Favorite>): TVItem[] {
+  return Object.entries(favorites)
+    .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
+    .slice(0, 20)
+    .map(favoriteToItem);
 }
 
 function favoriteToItem([key, favorite]: [string, Favorite]): TVItem {
@@ -100,8 +182,9 @@ function favoriteToItem([key, favorite]: [string, Favorite]): TVItem {
 }
 
 export default function TVHomeClient() {
-  const [sections, setSections] = useState<TVSection[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [sectionItems, setSectionItems] = useState<
+    Partial<Record<HomeSectionKey, TVItem[]>>
+  >({});
   const [recordMenu, setRecordMenu] = useState<{
     item: TVItem;
     trigger: HTMLButtonElement;
@@ -117,70 +200,48 @@ export default function TVHomeClient() {
       (records) => {
         if (!alive) return;
         latestRecords = records;
-        setSections((current) =>
-          [
-            {
-              title: '继续观看',
-              subtitle: '最近 20 条播放记录',
-              items: recordsToItems(records),
-            },
-            ...current.filter((section) => section.title !== '继续观看'),
-          ].filter((section) => section.items.length > 0)
-        );
+        setSectionItems((current) => ({
+          ...current,
+          continueWatching: recordsToItems(records),
+        }));
       }
     );
-    async function load() {
-      setLoading(true);
-      const [records, favorites, hotMovies, hotSeries, anime, variety] =
-        await Promise.all([
-          getAllPlayRecords().catch(() => ({})),
-          getAllFavorites().catch(() => ({})),
-          loadDouban('movie', '热门', 'movie').catch(() => []),
-          loadDouban('tv', '热门', 'tv').catch(() => []),
-          loadDouban('tv', '动画', 'tv').catch(() => []),
-          loadDouban('tv', '综艺', 'tv').catch(() => []),
-        ]);
-      if (!alive) return;
 
-      const playItems = recordsToItems(latestRecords || records);
-      const favoriteItems = Object.entries(favorites)
-        .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
-        .slice(0, 20)
-        .map(favoriteToItem);
+    getAllPlayRecords()
+      .catch((): Record<string, PlayRecord> => ({}))
+      .then((records) => {
+        if (!alive || latestRecords) return;
+        setSectionItems((current) => ({
+          ...current,
+          continueWatching: recordsToItems(records),
+        }));
+      });
 
-      const next: TVSection[] = [
-        { title: '继续观看', subtitle: '最近 20 条播放记录', items: playItems },
-        { title: '我的收藏', subtitle: '最近收藏的内容', items: favoriteItems },
-        {
-          title: '热门电影',
-          subtitle: '豆瓣热门影片',
-          href: '/tv/movie',
-          items: hotMovies,
-        },
-        {
-          title: '热门剧集',
-          subtitle: '豆瓣热门剧集',
-          href: '/tv/series',
-          items: hotSeries,
-        },
-        {
-          title: '动漫推荐',
-          subtitle: '新番与经典动画',
-          href: '/tv/anime',
-          items: anime,
-        },
-        {
-          title: '综艺推荐',
-          subtitle: '热门综艺节目',
-          href: '/tv/variety',
-          items: variety,
-        },
-      ].filter((section) => section.items.length > 0);
+    getAllFavorites()
+      .catch((): Record<string, Favorite> => ({}))
+      .then((favorites) => {
+        if (!alive) return;
+        setSectionItems((current) => ({
+          ...current,
+          favorites: favoritesToItems(favorites),
+        }));
+      });
 
-      setSections(next);
-      setLoading(false);
-    }
-    load();
+    const doubanRequests: Array<[HomeSectionKey, Promise<TVItem[]>]> = [
+      ['hotMovies', loadDouban('movie', '热门', 'movie')],
+      ['hotSeries', loadDouban('tv', '热门', 'tv')],
+      ['anime', loadDouban('tv', '动画', 'tv')],
+      ['variety', loadDouban('tv', '综艺', 'tv')],
+    ];
+    doubanRequests.forEach(([key, request]) => {
+      request
+        .catch((): TVItem[] => [])
+        .then((items) => {
+          if (!alive) return;
+          setSectionItems((current) => ({ ...current, [key]: items }));
+        });
+    });
+
     return () => {
       alive = false;
       unsubscribe();
@@ -232,40 +293,35 @@ export default function TVHomeClient() {
 
   const removeRecord = async (item: TVItem) => {
     await deletePlayRecords([item.id]);
-    setSections((current) =>
-      current
-        .map((section) =>
-          section.title === '继续观看'
-            ? {
-                ...section,
-                items: section.items.filter((record) => record.id !== item.id),
-              }
-            : section
-        )
-        .filter((section) => section.items.length > 0)
-    );
+    setSectionItems((current) => {
+      if (!current.continueWatching) return current;
+      return {
+        ...current,
+        continueWatching: current.continueWatching.filter(
+          (record) => record.id !== item.id
+        ),
+      };
+    });
   };
 
-  const empty = useMemo(
-    () => !loading && sections.length === 0,
-    [loading, sections.length]
+  const orderedSections = useMemo(
+    () =>
+      HOME_SECTIONS.map((section) => ({
+        ...section,
+        items: sectionItems[section.key],
+      })),
+    [sectionItems]
+  );
+  const allResolved = orderedSections.every(
+    (section) => section.items !== undefined
+  );
+  const hasVisibleSections = orderedSections.some(
+    (section) => (section.items?.length || 0) > 0
   );
 
   return (
     <TVLayout>
-      {loading ? (
-        <div
-          role='status'
-          className='mt-12 flex items-center justify-center gap-3 text-xl text-[#a1a1a6]'
-        >
-          <Loader2
-            className='h-6 w-6 animate-spin motion-reduce:animate-none'
-            strokeWidth={1.5}
-            aria-hidden='true'
-          />{' '}
-          正在加载影片
-        </div>
-      ) : empty ? (
+      {allResolved && !hasVisibleSections ? (
         <div
           role='status'
           className='rounded-2xl border border-white/[0.08] bg-[#19191b] p-8 text-xl text-[#a1a1a6]'
@@ -273,15 +329,33 @@ export default function TVHomeClient() {
           暂无首页内容，可以使用搜索选片
         </div>
       ) : (
-        sections.map((section) => (
-          <TVRow
-            key={section.title}
-            section={section}
-            onItemMenu={
-              section.title === '继续观看' ? openRecordMenu : undefined
-            }
-          />
-        ))
+        orderedSections.map((section) => {
+          if (section.items === undefined) {
+            return (
+              <TVRowSkeleton
+                key={section.key}
+                title={section.title}
+                subtitle={section.subtitle}
+              />
+            );
+          }
+          if (section.items.length === 0) return null;
+          const row: TVSection = {
+            title: section.title,
+            subtitle: section.subtitle,
+            href: section.href,
+            items: section.items,
+          };
+          return (
+            <TVRow
+              key={section.key}
+              section={row}
+              onItemMenu={
+                section.key === 'continueWatching' ? openRecordMenu : undefined
+              }
+            />
+          );
+        })
       )}
       {recordMenu && (
         <TVRecordMenu

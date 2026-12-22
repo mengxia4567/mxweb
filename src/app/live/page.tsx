@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import {
   deleteFavorite,
@@ -103,6 +104,55 @@ type LiveLineTestResult = {
   error?: string;
 };
 
+type MobileExternalPlayer = {
+  id: string;
+  name: string;
+  icon: string;
+  getUrl: (url: string, title: string) => string;
+};
+
+const MOBILE_EXTERNAL_PLAYERS: MobileExternalPlayer[] = [
+  {
+    id: 'potplayer',
+    name: 'PotPlayer',
+    icon: '/players/potplayer.png',
+    getUrl: (url: string) => `potplayer://${url}`,
+  },
+  {
+    id: 'vlc',
+    name: 'VLC',
+    icon: '/players/vlc.png',
+    getUrl: (url: string) => `vlc://${url}`,
+  },
+  {
+    id: 'mpv',
+    name: 'MPV',
+    icon: '/players/mpv.png',
+    getUrl: (url: string) => `mpv://${url}`,
+  },
+  {
+    id: 'mxplayer',
+    name: 'MX Player',
+    icon: '/players/mxplayer.png',
+    getUrl: (url: string, title: string) =>
+      `intent://${url}#Intent;package=com.mxtech.videoplayer.ad;S.title=${encodeURIComponent(
+        title || '直播'
+      )};end`,
+  },
+  {
+    id: 'nplayer',
+    name: 'nPlayer',
+    icon: '/players/nplayer.png',
+    getUrl: (url: string) => `nplayer-${url}`,
+  },
+  {
+    id: 'iina',
+    name: 'IINA',
+    icon: '/players/iina.png',
+    getUrl: (url: string) => `iina://weblink?url=${encodeURIComponent(url)}`,
+  },
+];
+
 /* -----------------------------------------------------------------------------
  * 初始化加载动画（后台「个性化配置 → 初始化加载样式」可切换旧版/方格/魔法阵）
  * 直播是真正的三步线性流程：加载直播源 → 获取直播源 → 就绪。
@@ -178,6 +228,7 @@ function LivePageClient() {
   const [videoUrl, setVideoUrl] = useState('');
   const [isVideoLoading, setIsVideoLoading] = useState(false);
   const [unsupportedType, setUnsupportedType] = useState<string | null>(null);
+  const [externalPlayersOpen, setExternalPlayersOpen] = useState(false);
 
   // 切换直播源状态
   const [isSwitchingSource, setIsSwitchingSource] = useState(false);
@@ -235,6 +286,19 @@ function LivePageClient() {
       }
     },
   });
+
+  useEffect(() => {
+    if (!externalPlayersOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExternalPlayersOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [externalPlayersOpen]);
+
+  useEffect(() => {
+    if (!videoUrl || liveSync.isInRoom) setExternalPlayersOpen(false);
+  }, [videoUrl, liveSync.isInRoom]);
 
   // EPG数据清洗函数 - 去除重叠的节目，保留时间较短的，显示今日节目（18点后包含明天10点前的节目）
   const cleanEpgData = (programs: Array<{ start: string; end: string; title: string }>) => {
@@ -2729,7 +2793,7 @@ function LivePageClient() {
 
               {/* 外部播放器按钮 - 观影室同步状态下隐藏 */}
               {videoUrl && !liveSync.isInRoom && (
-                <div className='mt-3 px-2 lg:flex-shrink-0 flex justify-end'>
+                <div className='mt-3 px-2 lg:flex-shrink-0 hidden justify-end lg:flex'>
                   <div className='bg-white/50 dark:bg-gray-800/50 backdrop-blur-sm rounded-lg p-2 border border-gray-200/50 dark:border-gray-700/50 w-full lg:w-auto overflow-x-auto'>
                     <div className='flex gap-1.5 justify-end lg:flex-wrap items-center'>
                       {/* 网页播放 */}
@@ -2895,6 +2959,45 @@ function LivePageClient() {
                         </span>
                       </button>
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 移动端播放器入口：主按钮 + 底部弹层 */}
+              {videoUrl && !liveSync.isInRoom && (
+                <div className='mt-3 px-2 lg:hidden'>
+                  <div className='grid grid-cols-2 gap-2'>
+                    <button
+                      type='button'
+                      onClick={(e) => {
+                        e.preventDefault();
+                        window.open(videoUrl, '_blank');
+                      }}
+                      className='flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl bg-blue-500 px-3 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-600 active:bg-blue-700'
+                    >
+                      <Play
+                        className='h-4 w-4 shrink-0 fill-current'
+                        aria-hidden='true'
+                      />
+                      <span className='truncate'>网页播放</span>
+                    </button>
+                    <button
+                      type='button'
+                      aria-haspopup='dialog'
+                      aria-expanded={externalPlayersOpen}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        setExternalPlayersOpen(true);
+                      }}
+                      className='flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm font-semibold text-gray-700 shadow-sm transition-colors hover:bg-gray-50 active:bg-gray-100 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'
+                    >
+                      <Tv className='h-4 w-4 shrink-0' aria-hidden='true' />
+                      <span className='truncate'>更多播放器</span>
+                      <ChevronUp
+                        className='h-4 w-4 shrink-0'
+                        aria-hidden='true'
+                      />
+                    </button>
                   </div>
                 </div>
               )}
@@ -3438,6 +3541,83 @@ function LivePageClient() {
             />
           </div>
         )}
+
+        {externalPlayersOpen &&
+          videoUrl &&
+          !liveSync.isInRoom &&
+          createPortal(
+            <div
+              className='fixed inset-0 z-[9999] flex items-end justify-center lg:hidden'
+              role='dialog'
+              aria-modal='true'
+              aria-labelledby='live-more-players-title'
+            >
+              <button
+                type='button'
+                aria-label='关闭播放器选择'
+                className='absolute inset-0 cursor-default bg-black/50 backdrop-blur-sm'
+                onClick={() => setExternalPlayersOpen(false)}
+              />
+              <div
+                className='relative w-full max-w-md rounded-t-2xl border-t border-gray-200 bg-white p-4 shadow-2xl dark:border-gray-700 dark:bg-gray-900'
+                style={{
+                  paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))',
+                }}
+              >
+                <div className='mb-4 flex items-center justify-between gap-3'>
+                  <div className='min-w-0'>
+                    <h2
+                      id='live-more-players-title'
+                      className='text-base font-semibold text-gray-900 dark:text-gray-100'
+                    >
+                      更多播放器
+                    </h2>
+                    <p className='mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400'>
+                      {currentChannel?.name ||
+                        currentSource?.name ||
+                        '当前直播'}
+                    </p>
+                  </div>
+                  <button
+                    type='button'
+                    aria-label='关闭'
+                    onClick={() => setExternalPlayersOpen(false)}
+                    className='flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-600 transition-colors hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'
+                  >
+                    <X className='h-5 w-5' aria-hidden='true' />
+                  </button>
+                </div>
+                <div className='grid grid-cols-2 gap-2.5'>
+                  {MOBILE_EXTERNAL_PLAYERS.map((player) => (
+                    <button
+                      key={player.id}
+                      type='button'
+                      onClick={(e) => {
+                        e.preventDefault();
+                        window.open(
+                          player.getUrl(
+                            videoUrl,
+                            currentChannel?.name || '直播'
+                          ),
+                          '_blank'
+                        );
+                        setExternalPlayersOpen(false);
+                      }}
+                      className='flex min-h-14 min-w-0 items-center gap-3 rounded-xl border border-gray-200 bg-gray-50 px-3 py-3 text-left text-sm font-medium text-gray-800 transition-colors hover:bg-gray-100 active:bg-gray-200 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 dark:hover:bg-gray-700 dark:active:bg-gray-700'
+                    >
+                      <img
+                        src={player.icon}
+                        alt=''
+                        className='h-6 w-6 shrink-0 rounded'
+                      />
+                      <span className='min-w-0 truncate'>{player.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>,
+            document.body
+          )}
       </div>
     </PageLayout>
   );

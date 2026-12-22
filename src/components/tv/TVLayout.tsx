@@ -8,6 +8,7 @@ import {
   MonitorPlay,
   Radio,
   Search,
+  Smartphone,
   Tv,
   User,
 } from 'lucide-react';
@@ -56,10 +57,24 @@ export default function TVLayout({
   return (
     <main className='min-h-screen overflow-x-hidden bg-[#141415] text-[#ededed]'>
       {showNav && (
-        <header className='fixed inset-x-0 top-0 z-40 border-b border-white/[0.08] bg-[#0f0f10] px-4 py-3 sm:px-6'>
+        <header className='fixed inset-x-0 top-0 z-40 border-b border-white/[0.08] bg-[#0f0f10] px-3 py-2.5 sm:px-6 md:px-6 md:py-3'>
+          <Link
+            href='/'
+            className='tv-focusable mx-auto mb-2 flex min-h-9 w-full max-w-[1800px] cursor-pointer items-center justify-between gap-2 rounded-lg border border-rose-400/20 bg-rose-500/10 px-3 py-1.5 text-sm text-rose-100 outline-none transition-colors hover:bg-rose-500/15 md:hidden'
+          >
+            <span className='font-medium'>当前为电视版</span>
+            <span className='flex shrink-0 items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 text-xs font-semibold text-white'>
+              <Smartphone
+                className='h-3.5 w-3.5'
+                strokeWidth={1.75}
+                aria-hidden='true'
+              />
+              切回手机版
+            </span>
+          </Link>
           <nav
             aria-label='电视导航'
-            className='overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+            className='hidden overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:block'
           >
             <div className='mx-auto flex w-max items-center gap-1'>
               {navItems.map((item) => {
@@ -92,6 +107,38 @@ export default function TVLayout({
               })}
             </div>
           </nav>
+          <nav aria-label='电视导航' className='md:hidden'>
+            <div className='mx-auto grid max-w-[1800px] grid-cols-3 gap-1.5'>
+              {navItems.map((item) => {
+                const active =
+                  item.href === '/tv'
+                    ? pathname === '/tv'
+                    : pathname === item.href ||
+                      pathname.startsWith(`${item.href}/`);
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    aria-current={active ? 'page' : undefined}
+                    data-tv-home-nav={item.href === '/tv' ? 'true' : undefined}
+                    className={`tv-focusable relative flex h-10 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-1.5 text-sm font-medium outline-none ${
+                      active
+                        ? 'bg-[#232325] text-[#ededed] after:absolute after:inset-x-3 after:bottom-0.5 after:h-0.5 after:rounded-sm after:bg-rose-500'
+                        : 'text-[#a1a1a6] hover:bg-[#232325] hover:text-[#ededed]'
+                    }`}
+                  >
+                    <Icon
+                      className='h-4 w-4 shrink-0'
+                      strokeWidth={1.5}
+                      aria-hidden='true'
+                    />
+                    <span className='whitespace-nowrap'>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </nav>
         </header>
       )}
       <div
@@ -99,7 +146,7 @@ export default function TVLayout({
           fullBleed
             ? ''
             : `mx-auto max-w-[1800px] px-6 pb-16 lg:px-12 ${
-                showNav ? 'pt-28' : 'pt-12'
+                showNav ? 'pt-52 md:pt-28' : 'pt-12'
               }`
         }`}
       >

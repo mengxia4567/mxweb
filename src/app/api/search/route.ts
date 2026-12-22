@@ -22,6 +22,7 @@ import { yellowWords } from '@/lib/yellow';
 export const runtime = 'nodejs';
 
 const SOURCE_SEARCH_TIMEOUT_MS = 8000;
+const FAST_SEARCH_SOURCE_LIMIT = 8;
 const TITLE_TRAILER_PATTERN = /(预告|预告片|花絮|片段|抢先看|先导片)/;
 
 function normalizeMatchTitle(input: string): string {
@@ -81,6 +82,43 @@ function filterResultsByMatchTitle(results: any[], matchTitle: string): any[] {
   return candidates.map((c) => c.item);
 }
 
+function prepareSearchResults(
+  results: any[],
+  weightMap: Map<string, number>,
+  options: {
+    matchTitle?: string | null;
+    disableYellowFilter?: boolean;
+  }
+): any[] {
+  let flattenedResults = results.map((result) => ({
+    ...result,
+    weight: result.weight ?? (weightMap.get(result.source) ?? 0),
+  }));
+
+  if (options.matchTitle) {
+    flattenedResults = filterResultsByMatchTitle(
+      flattenedResults,
+      options.matchTitle
+    );
+  }
+
+  if (!options.disableYellowFilter) {
+    flattenedResults = flattenedResults.filter((result) => {
+      const typeName = result.type_name || '';
+      return !yellowWords.some((word: string) => typeName.includes(word));
+    });
+  }
+
+  // 按权重降序排序
+  flattenedResults.sort((a, b) => {
+    const weightA = a.weight ?? 0;
+    const weightB = b.weight ?? 0;
+    return weightB - weightA;
+  });
+
+  return flattenedResults;
+}
+
 export async function GET(request: NextRequest) {
   const authInfo = getAuthInfoFromCookie(request);
   if (!authInfo || !authInfo.username) {
@@ -91,6 +129,7 @@ export async function GET(request: NextRequest) {
   const query = searchParams.get('q');
   const specialOnly = searchParams.get('special') === '1';
   const privateOnly = searchParams.get('privateOnly') === '1';
+  const fast = searchParams.get('fast') === '1';
   const matchTitle = searchParams.get('matchTitle');
 
   if (!query) {
@@ -112,6 +151,69 @@ export async function GET(request: NextRequest) {
   const apiSites = privateOnly
     ? []
     : await getAvailableApiSites(authInfo.username, specialOnly);
+
+  // privateOnly/specialOnly 依赖完整路径，不能把 fast 的公开源结果当作完整结果。
+  const useFastSearch = fast && !privateOnly && !specialOnly;
+
+  // 创建权重映射表
+  const weightMap = new Map<string, number>();
+  config.SourceConfig.forEach((source) => {
+    weightMap.set(source.key, source.weight ?? 0);
+  });
+
+  const sortedApiSites = [...apiSites].sort((a, b) => {
+    const weightA = weightMap.get(a.key) ?? 0;
+    const weightB = weightMap.get(b.key) ?? 0;
+    return weightB - weightA;
+  });
+  const searchApiSites = useFastSearch
+    ? sortedApiSites.slice(0, FAST_SEARCH_SOURCE_LIMIT)
+    : apiSites;
+
+  // 添加超时控制和错误处理，避免慢接口拖累整体响应
+  const searchPromises = searchApiSites.map((site) =>
+    Promise.race([
+      searchFromApi(site, query),
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error(`${site.name} timeout`)),
+          SOURCE_SEARCH_TIMEOUT_MS
+        )
+      ),
+    ]).catch((err) => {
+      console.warn(`搜索失败 ${site.name}:`, err.message);
+      return []; // 返回空数组而不是抛出错误
+    })
+  );
+
+  if (useFastSearch) {
+    try {
+      const apiResults = (await Promise.all(searchPromises)).flat();
+      const flattenedResults = prepareSearchResults(apiResults, weightMap, {
+        matchTitle,
+        disableYellowFilter: config.SiteConfig.DisableYellowFilter,
+      });
+
+      return NextResponse.json(
+        {
+          results: flattenedResults,
+          partial: true,
+          searchedSources: searchApiSites.length,
+        },
+        {
+          headers: {
+            'Cache-Control': 'no-store',
+            'CDN-Cache-Control': 'no-store',
+            'Vercel-CDN-Cache-Control': 'no-store',
+          },
+        }
+      );
+    } catch (error) {
+      console.error('[Search] 快速搜索结果处理失败:', error);
+      return NextResponse.json({ error: '搜索失败' }, { status: 500 });
+    }
+  }
+
   const [hasOpenListPermission, hasEmbyPermission] = await Promise.all([
     hasFeaturePermission(authInfo.username, 'private_library'),
     hasFeaturePermission(authInfo.username, 'emby'),
@@ -120,12 +222,6 @@ export async function GET(request: NextRequest) {
   // 否则 0 个特殊源时也会去搜私人影库，既串味又要白等 20s 超时。
   const canAccessOpenList = hasOpenListPermission && !specialOnly;
   const canAccessEmby = hasEmbyPermission && !specialOnly;
-
-  // 创建权重映射表
-  const weightMap = new Map<string, number>();
-  config.SourceConfig.forEach(source => {
-    weightMap.set(source.key, source.weight ?? 0);
-  });
 
   // 检查是否配置了 OpenList
   const hasOpenList = !!(
@@ -250,19 +346,6 @@ export async function GET(request: NextRequest) {
       })
     : Promise.resolve([]);
 
-  // 添加超时控制和错误处理，避免慢接口拖累整体响应
-  const searchPromises = apiSites.map((site) =>
-    Promise.race([
-      searchFromApi(site, query),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`${site.name} timeout`)), SOURCE_SEARCH_TIMEOUT_MS)
-      ),
-    ]).catch((err) => {
-      console.warn(`搜索失败 ${site.name}:`, err.message);
-      return []; // 返回空数组而不是抛出错误
-    })
-  );
-
   const scriptSummaries = privateOnly ? [] : await listEnabledSourceScripts();
   const scriptPromises = scriptSummaries.map((script) =>
     Promise.race([
@@ -362,30 +445,20 @@ export async function GET(request: NextRequest) {
     const scriptResultsFlat = scriptResults.filter(Array.isArray).flat();
     const bridgeResultsFlat = bridgeResults.filter(Array.isArray).flat();
 
-    let flattenedResults = [...openlistResults, ...embyResults, ...apiResultsFlat, ...scriptResultsFlat, ...bridgeResultsFlat];
-
-    flattenedResults = flattenedResults.map((result) => ({
-      ...result,
-      weight: result.weight ?? (weightMap.get(result.source) ?? 0),
-    }));
-
-    if (matchTitle) {
-      flattenedResults = filterResultsByMatchTitle(flattenedResults, matchTitle);
-    }
-
-    if (!config.SiteConfig.DisableYellowFilter) {
-      flattenedResults = flattenedResults.filter((result) => {
-        const typeName = result.type_name || '';
-        return !yellowWords.some((word: string) => typeName.includes(word));
-      });
-    }
-
-    // 按权重降序排序
-    flattenedResults.sort((a, b) => {
-      const weightA = a.weight ?? 0;
-      const weightB = b.weight ?? 0;
-      return weightB - weightA;
-    });
+    const flattenedResults = prepareSearchResults(
+      [
+        ...openlistResults,
+        ...embyResults,
+        ...apiResultsFlat,
+        ...scriptResultsFlat,
+        ...bridgeResultsFlat,
+      ],
+      weightMap,
+      {
+        matchTitle,
+        disableYellowFilter: config.SiteConfig.DisableYellowFilter,
+      }
+    );
 
     const cacheTime = await getCacheTime();
 

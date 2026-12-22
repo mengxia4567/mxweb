@@ -31,6 +31,13 @@ import {
 } from '@/lib/tv-detail-metadata';
 import { getTVSearchType, getTVSearchYear } from '@/lib/tv-search';
 import {
+  deleteTVSourceTestCache,
+  makeTVSourceTestCacheKey,
+  readTVSourceTestCache,
+  TVSourceTestCacheEntry,
+  writeTVSourceTestCache,
+} from '@/lib/tv-source-test-cache';
+import {
   getActiveTVBoxBridgeLine,
   getTVBoxBridgeLines,
   isTVBoxBridgeSource,
@@ -79,6 +86,46 @@ function qualityScore(quality: string) {
 
 function sourceKey(item: Pick<SearchResult, 'source' | 'id'>) {
   return item.source + '-' + item.id;
+}
+
+function cachedEntryToSourceTest(
+  entry: TVSourceTestCacheEntry,
+  item: SearchResult
+): SourceTestInfo {
+  return {
+    quality: entry.quality,
+    loadSpeed: entry.loadSpeed,
+    pingTime: entry.pingTime,
+    bitrate: entry.bitrate,
+    score: entry.score,
+    weight: item.weight ?? entry.weight,
+    status: 'ok',
+    line: entry.line,
+  };
+}
+
+function loadCachedSourceTests(
+  candidates: SearchResult[]
+): Record<string, SourceTestInfo> {
+  const cache = readTVSourceTestCache();
+  const tests: Record<string, SourceTestInfo> = {};
+  for (const item of candidates) {
+    const entry = cache[makeTVSourceTestCacheKey(item.source, item.id)];
+    if (entry) tests[sourceKey(item)] = cachedEntryToSourceTest(entry, item);
+  }
+  return tests;
+}
+
+function waitingSourceTest(item: SearchResult): SourceTestInfo {
+  return {
+    quality: '未知',
+    loadSpeed: '未知',
+    pingTime: 0,
+    bitrate: '未知',
+    score: 0,
+    weight: item.weight ?? 0,
+    status: 'waiting',
+  };
 }
 
 const TV_SOURCE_EMOJI_PATTERN =
@@ -226,9 +273,9 @@ function TVDetailClient() {
   const [favoriteError, setFavoriteError] = useState('');
   const testedSourcesSignatureRef = useRef('');
   const sourceTestsRef = useRef<Record<string, SourceTestInfo>>({});
+  const selectedSourceKeyRef = useRef<string | null>(null);
   const generationRef = useRef(0);
   const testRunRef = useRef(0);
-  const testingRef = useRef(false);
   const detailRequestsRef = useRef(new Map<string, Promise<SearchResult>>());
   const playButtonRef = useRef<HTMLButtonElement>(null);
   const sourceButtonsRef = useRef(new Map<string, HTMLButtonElement>());
@@ -243,10 +290,14 @@ function TVDetailClient() {
   const stype = searchParams.get('stype');
   const searchQuery = searchParams.get('q');
 
+  const selectSourceKey = useCallback((key: string | null) => {
+    selectedSourceKeyRef.current = key;
+    setSelectedSourceKey(key);
+  }, []);
+
   useEffect(() => {
     const generation = ++generationRef.current;
     testRunRef.current += 1;
-    testingRef.current = false;
     testedSourcesSignatureRef.current = '';
     sourceTestsRef.current = {};
     detailRequestsRef.current.clear();
@@ -256,7 +307,7 @@ function TVDetailClient() {
     setSources([]);
     setSourceTests({});
     setTestingSources(false);
-    setSelectedSourceKey(null);
+    selectSourceKey(null);
     setExpandedSourceKey(null);
     setLoadingLinesKey(null);
     setLineError(null);
@@ -272,8 +323,15 @@ function TVDetailClient() {
     })
       .then((data) => {
         if (generation !== generationRef.current) return;
+        const cachedTests = loadCachedSourceTests(data.sources);
+        const ranked = sortSourcesByTests(data.sources, cachedTests);
+        sourceTestsRef.current = cachedTests;
+        setSourceTests(cachedTests);
         setDetail(data.detail);
         setSources(data.sources);
+        if (!selectedSourceKeyRef.current && ranked[0]) {
+          selectSourceKey(sourceKey(ranked[0]));
+        }
       })
       .catch((err) => {
         if (generation !== generationRef.current) return;
@@ -286,7 +344,17 @@ function TVDetailClient() {
       generationRef.current += 1;
       testRunRef.current += 1;
     };
-  }, [source, id, title, fileName, line, year, stype, searchQuery]);
+  }, [
+    source,
+    id,
+    title,
+    fileName,
+    line,
+    year,
+    stype,
+    searchQuery,
+    selectSourceKey,
+  ]);
 
   // 使用影片标题作为稳定身份，补线路和测速不会重新请求 TMDB。
   const metadataTitle = title?.trim() || detail?.title.trim() || '';
@@ -464,6 +532,20 @@ function TVDetailClient() {
     });
     sourceTestsRef.current = nextTests;
     setSourceTests(nextTests);
+    const scored = nextTests[sourceKey(item)];
+    if (outcome.status === 'ok') {
+      writeTVSourceTestCache(item.source, item.id, {
+        quality: scored.quality,
+        loadSpeed: scored.loadSpeed,
+        pingTime: scored.pingTime,
+        bitrate: scored.bitrate,
+        score: scored.score,
+        weight: scored.weight,
+        line: scored.line,
+      });
+    } else {
+      deleteTVSourceTestCache(item.source, item.id);
+    }
     setSources((current) =>
       current.map((candidate) =>
         sourceKey(candidate) === sourceKey(item) ? item : candidate
@@ -476,24 +558,18 @@ function TVDetailClient() {
 
   const testAllSources = useCallback(
     async (candidates: SearchResult[]) => {
-      if (!candidates.length || testingRef.current) return;
+      if (!candidates.length) return;
       const run = ++testRunRef.current;
-      testingRef.current = true;
       setTestingSources(true);
-      const initialTests = Object.fromEntries(
-        candidates.map((item) => [
-          sourceKey(item),
-          {
-            quality: '未知',
-            loadSpeed: '未知',
-            pingTime: 0,
-            bitrate: '未知',
-            score: 0,
-            weight: item.weight ?? 0,
-            status: 'waiting' as const,
-          },
-        ])
-      );
+      const initialTests: Record<string, SourceTestInfo> = {};
+      for (const item of candidates) {
+        const key = sourceKey(item);
+        const previous = sourceTestsRef.current[key];
+        initialTests[key] =
+          previous?.status === 'ok'
+            ? { ...previous, weight: item.weight ?? previous.weight }
+            : waitingSourceTest(item);
+      }
       sourceTestsRef.current = initialTests;
       setSourceTests(initialTests);
       let nextIndex = 0;
@@ -501,12 +577,18 @@ function TVDetailClient() {
         while (run === testRunRef.current && nextIndex < candidates.length) {
           const item = candidates[nextIndex++];
           const key = sourceKey(item);
-          const nextTests: Record<string, SourceTestInfo> = {
-            ...sourceTestsRef.current,
-            [key]: { ...sourceTestsRef.current[key], status: 'testing' },
-          };
-          sourceTestsRef.current = nextTests;
-          setSourceTests(nextTests);
+          const current = sourceTestsRef.current[key];
+          if (current?.status !== 'ok') {
+            const nextTests: Record<string, SourceTestInfo> = {
+              ...sourceTestsRef.current,
+              [key]: {
+                ...(current || waitingSourceTest(item)),
+                status: 'testing',
+              },
+            };
+            sourceTestsRef.current = nextTests;
+            setSourceTests(nextTests);
+          }
           const outcome = await testSource(item);
           if (run !== testRunRef.current) return;
           updateSourceTest(outcome);
@@ -518,7 +600,6 @@ function TVDetailClient() {
         );
       } finally {
         if (run === testRunRef.current) {
-          testingRef.current = false;
           setTestingSources(false);
         }
       }
@@ -538,11 +619,12 @@ function TVDetailClient() {
 
   const selectSource = async (item: SearchResult) => {
     if (!isTVBoxBridgeSource(item.source)) {
+      selectSourceKey(sourceKey(item));
       play(item);
       return;
     }
     const key = sourceKey(item);
-    setSelectedSourceKey(key);
+    selectSourceKey(key);
     if (expandedSourceKey === key) {
       setExpandedSourceKey(null);
       return;
@@ -816,16 +898,26 @@ function TVDetailClient() {
                   >
                     <span
                       role='status'
-                      className='flex items-center gap-2 text-base text-white/50 md:text-lg'
+                      aria-live='polite'
+                      title={
+                        testingSources
+                          ? '后台正在更新测速结果，不影响选源与播放'
+                          : undefined
+                      }
+                      className={`flex items-center gap-2 ${
+                        testingSources
+                          ? 'text-sm text-white/40 md:text-base'
+                          : 'text-base text-white/50 md:text-lg'
+                      }`}
                     >
                       {testingSources && (
                         <Loader2
-                          className='h-5 w-5 animate-spin motion-reduce:animate-none'
+                          className='h-4 w-4 animate-spin motion-reduce:animate-none'
                           aria-hidden='true'
                         />
                       )}
                       {testingSources
-                        ? '正在测速...'
+                        ? '后台复测中'
                         : !hasStartedTesting
                         ? '准备测速...'
                         : '测速完成 · ' + successfulCount + ' 个源已验证'}
@@ -835,11 +927,8 @@ function TVDetailClient() {
                       type='button'
                       data-tv-focus-explicit='true'
                       data-tv-focus-left='#tv-detail-favorite'
-                      onClick={() => {
-                        if (!testingSources) void testAllSources(sources);
-                      }}
-                      aria-disabled={testingSources}
-                      className='tv-focusable flex cursor-pointer items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-base text-white/75 outline-none transition-colors hover:bg-white/20 aria-disabled:cursor-default aria-disabled:opacity-40 md:text-lg'
+                      onClick={() => void testAllSources(sources)}
+                      className='tv-focusable flex cursor-pointer items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-base text-white/75 outline-none transition-colors hover:bg-white/20 md:text-lg'
                     >
                       <Gauge className='h-5 w-5' aria-hidden='true' />
                       重新测速

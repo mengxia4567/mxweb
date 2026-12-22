@@ -53,9 +53,51 @@ interface TVSearchPageProps {
   searchParams?: Record<string, string | string[] | undefined>;
 }
 
+type SearchApiResponse = {
+  results?: SearchResult[];
+  partial?: boolean;
+  searchedSources?: number;
+};
+
 function getInitialQuery(searchParams?: TVSearchPageProps['searchParams']) {
   const value = searchParams?.q;
   return (Array.isArray(value) ? value[0] : value)?.trim() || '';
+}
+
+function mergeSearchResults(
+  primary: SearchResult[],
+  secondary: SearchResult[]
+): SearchResult[] {
+  const seen = new Set<string>();
+  const merged: SearchResult[] = [];
+
+  for (const item of [...primary, ...secondary]) {
+    if (!item) continue;
+    const key = JSON.stringify([item.source, item.id]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+
+  return merged;
+}
+
+async function fetchTVSearch(
+  query: string,
+  fast: boolean,
+  signal: AbortSignal
+): Promise<SearchResult[]> {
+  const params = new URLSearchParams({ q: query });
+  if (fast) params.set('fast', '1');
+
+  const response = await fetch(`/api/search?${params.toString()}`, {
+    signal,
+    cache: fast ? 'no-store' : 'default',
+  });
+  if (!response.ok) throw new Error('搜索失败');
+
+  const data = (await response.json()) as SearchApiResponse;
+  return Array.isArray(data.results) ? data.results : [];
 }
 
 function getTVDetailUrl(item: TVSearchDisplayItem, query: string) {
@@ -76,10 +118,14 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
   const [history, setHistory] = useState<string[]>([]);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refining, setRefining] = useState(false);
   const [searched, setSearched] = useState('');
   const [error, setError] = useState('');
   const firstResultRef = useRef<HTMLButtonElement | null>(null);
   const autoSearchedQueryRef = useRef('');
+  const searchIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const focusPendingRef = useRef(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -88,30 +134,86 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
       .catch(() => setHistory([]));
   }, []);
 
-  const runSearch = useCallback((value: string) => {
-    const q = value.trim();
-    if (!q) return;
-    setKeyword(q);
-    setSearched(q);
-    setLoading(true);
-    setError('');
-    setResults([]);
-    addSearchHistory(q).catch(() => undefined);
-    fetch(`/api/search?q=${encodeURIComponent(q)}`)
-      .then((response) => {
-        if (!response.ok) throw new Error('搜索失败');
-        return response.json();
-      })
-      .then((data) => {
-        const nextResults = Array.isArray(data.results) ? data.results : [];
-        setResults(nextResults);
-        cacheTVSearchResults(q, nextResults);
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : '搜索失败');
-      })
-      .finally(() => setLoading(false));
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
   }, []);
+
+  const runSearch = useCallback(
+    (value: string, options?: { updateUrl?: boolean }) => {
+      const q = value.trim();
+      if (!q) return;
+
+      searchIdRef.current += 1;
+      const searchId = searchIdRef.current;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setKeyword(q);
+      setSearched(q);
+      setLoading(true);
+      setRefining(false);
+      setError('');
+      setResults([]);
+      focusPendingRef.current = true;
+      addSearchHistory(q).catch(() => undefined);
+
+      if (options?.updateUrl !== false) {
+        autoSearchedQueryRef.current = q;
+        if (typeof window !== 'undefined') {
+          try {
+            window.history.replaceState(
+              null,
+              '',
+              `/tv/search?q=${encodeURIComponent(q)}`
+            );
+          } catch {
+            // URL 更新失败不影响搜索
+          }
+        }
+      }
+
+      const isCurrent = () =>
+        searchIdRef.current === searchId && !controller.signal.aborted;
+
+      void (async () => {
+        let fastResults: SearchResult[] = [];
+        try {
+          fastResults = await fetchTVSearch(q, true, controller.signal);
+        } catch {
+          if (!isCurrent()) return;
+        }
+        if (!isCurrent()) return;
+
+        if (fastResults.length > 0) {
+          setResults(fastResults);
+          setLoading(false);
+          setRefining(true);
+        }
+
+        try {
+          const fullResults = await fetchTVSearch(q, false, controller.signal);
+          if (!isCurrent()) return;
+          const mergedResults = mergeSearchResults(fullResults, fastResults);
+          setResults(mergedResults);
+          cacheTVSearchResults(q, mergedResults);
+          setError('');
+          setRefining(false);
+          setLoading(false);
+        } catch (err) {
+          if (!isCurrent()) return;
+          setRefining(false);
+          setLoading(false);
+          if (fastResults.length === 0) {
+            setError(err instanceof Error ? err.message : '搜索失败');
+          }
+        }
+      })();
+    },
+    []
+  );
 
   useEffect(() => {
     const queryFromLocation =
@@ -122,7 +224,7 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
     if (!query || autoSearchedQueryRef.current === query) return;
     autoSearchedQueryRef.current = query;
     setKeyword(query);
-    runSearch(query);
+    runSearch(query, { updateUrl: false });
   }, [initialQuery, runSearch]);
 
   const submit = (event?: FormEvent) => {
@@ -177,8 +279,19 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
   }, [results]);
 
   useEffect(() => {
-    if (loading || error || displayResults.length === 0) return;
+    if (
+      loading ||
+      error ||
+      displayResults.length === 0 ||
+      !focusPendingRef.current
+    ) {
+      return;
+    }
+
+    focusPendingRef.current = false;
+    const searchId = searchIdRef.current;
     window.requestAnimationFrame(() => {
+      if (searchIdRef.current !== searchId) return;
       firstResultRef.current?.focus({ preventScroll: true });
       firstResultRef.current?.scrollIntoView({
         block: 'center',
@@ -230,10 +343,24 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
         </section>
         {(loading || searched || error) && (
           <section className='mt-8'>
-            <div className='mb-4 flex items-center justify-between gap-4'>
+            <div className='mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2'>
               <h2 className='break-words text-2xl font-medium lg:text-3xl'>
                 {searched ? `“${searched}” 的搜索结果` : '搜索结果'}
               </h2>
+              {refining && !error && (
+                <div
+                  role='status'
+                  aria-live='polite'
+                  className='flex items-center gap-2 text-base text-[#8d8d93]'
+                >
+                  <Loader2
+                    aria-hidden='true'
+                    strokeWidth={1.5}
+                    className='h-4 w-4 animate-spin motion-reduce:animate-none'
+                  />
+                  快速结果已就绪，正在补齐其余源
+                </div>
+              )}
             </div>
             {error ? (
               <div
