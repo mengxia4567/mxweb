@@ -174,32 +174,43 @@ export default function TVNativeVideo({
       const type = getSourceType(url, sourceType);
 
       try {
-        if (
-          type === 'm3u8' &&
-          !videoEl.canPlayType('application/vnd.apple.mpegurl')
-        ) {
-          const HlsModule = await import('hls.js');
-          if (disposed) return;
-          const Hls = HlsModule.default;
-          if (Hls.isSupported()) {
-            const CustomLoader = adFilterEnabled
-              ? createAdFilteringHlsLoader(
-                  Hls,
-                  () => '',
-                  () => customAdFilterCodeRef.current
-                )
-              : undefined;
-            const hls = new Hls({
-              enableWorker: true,
-              lowLatencyMode: live,
-              backBufferLength: live ? 10 : 30,
-              maxBufferLength: live ? 18 : 45,
-              ...(CustomLoader ? { loader: CustomLoader } : {}),
-            });
-            hls.loadSource(url);
-            hls.attachMedia(videoEl);
-            videoEl.hls = hls;
-          } else {
+        if (type === 'm3u8') {
+          const nativeHls = videoEl.canPlayType(
+            'application/vnd.apple.mpegurl'
+          );
+          const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+          const isSafari =
+            /Safari/i.test(ua) &&
+            !/Chrome|Chromium|CriOS|Edg|OPR|Firefox/i.test(ua);
+          let attached = false;
+          // 桌面/Android/TV 的 Chrome 对 canPlayType 返回 "maybe" 但实际不稳；
+          // 除 Safari/iOS 外优先 hls.js，不支持 MSE 时再回退原生 HLS。
+          if (!isSafari || !nativeHls) {
+            const HlsModule = await import('hls.js');
+            if (disposed) return;
+            const Hls = HlsModule.default;
+            if (Hls.isSupported()) {
+              const CustomLoader = adFilterEnabled
+                ? createAdFilteringHlsLoader(
+                    Hls,
+                    () => '',
+                    () => customAdFilterCodeRef.current
+                  )
+                : undefined;
+              const hls = new Hls({
+                enableWorker: true,
+                lowLatencyMode: live,
+                backBufferLength: live ? 10 : 30,
+                maxBufferLength: live ? 18 : 45,
+                ...(CustomLoader ? { loader: CustomLoader } : {}),
+              });
+              hls.loadSource(url);
+              hls.attachMedia(videoEl);
+              videoEl.hls = hls;
+              attached = true;
+            }
+          }
+          if (!attached) {
             videoEl.src = url;
           }
         } else if (type === 'flv') {
