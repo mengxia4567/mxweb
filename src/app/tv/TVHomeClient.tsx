@@ -69,6 +69,7 @@ const HOME_SECTIONS: Array<{
 ];
 
 const NON_TITLE_CHARACTERS = new RegExp('[^\\p{L}\\p{N}]', 'gu');
+const FOUR_DIGIT_YEAR_PATTERN = /(?:19|20)\d{2}/;
 
 async function loadDouban(
   kind: 'movie' | 'tv',
@@ -139,11 +140,13 @@ function normalizeRecordTitle(title?: string) {
     .replace(NON_TITLE_CHARACTERS, '');
 }
 
-function recordDedupeKey(record: PlayRecord) {
+function recordDedupeKey(
+  record: Pick<PlayRecord, 'title' | 'year' | 'origin'>
+) {
   const normalizedTitle =
     normalizeRecordTitle(record.title) ||
     (record.title || '').trim().toLowerCase();
-  const year = (record.year || '').trim();
+  const year = (record.year || '').match(FOUR_DIGIT_YEAR_PATTERN)?.[0] || '';
   const origin = record.origin === 'live' ? 'live' : 'vod';
   return `${normalizedTitle}\u0000${year}\u0000${origin}`;
 }
@@ -292,16 +295,39 @@ export default function TVHomeClient() {
   );
 
   const removeRecord = async (item: TVItem) => {
-    await deletePlayRecords([item.id]);
+    const fallbackDedupeKey = recordDedupeKey({
+      title: item.title,
+      year: item.year || '',
+      origin: item.origin,
+    });
+    const records = await getAllPlayRecords().catch(
+      (): Record<string, PlayRecord> => ({})
+    );
+    const targetRecord = records[item.id];
+    const dedupeKey = targetRecord
+      ? recordDedupeKey(targetRecord)
+      : fallbackDedupeKey;
+    const keys = Object.entries(records)
+      .filter(([, record]) => recordDedupeKey(record) === dedupeKey)
+      .map(([key]) => key);
+    if (!keys.includes(item.id)) keys.push(item.id);
+
     setSectionItems((current) => {
       if (!current.continueWatching) return current;
       return {
         ...current,
         continueWatching: current.continueWatching.filter(
-          (record) => record.id !== item.id
+          (record) =>
+            record.id !== item.id &&
+            recordDedupeKey({
+              title: record.title,
+              year: record.year || '',
+              origin: record.origin,
+            }) !== dedupeKey
         ),
       };
     });
+    await deletePlayRecords(keys);
   };
 
   const orderedSections = useMemo(

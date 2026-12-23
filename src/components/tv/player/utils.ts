@@ -1,3 +1,4 @@
+import { writeSearchCache } from '@/lib/search-client-cache';
 import {
   getTVSearchYear,
   inferTVSearchType,
@@ -68,16 +69,20 @@ export function getTVErrorMessage(
 
 export function cacheTVSearchResults(query: string, results: SearchResult[]) {
   if (typeof window === 'undefined') return;
+  const keyword = query.trim();
+  if (!keyword) return;
+
   try {
-    sessionStorage.setItem(
-      `search_cache_${query.trim()}`,
-      JSON.stringify({
+    writeSearchCache({
+      storage: window.sessionStorage,
+      key: `search_cache_${keyword}`,
+      payload: {
         status: 'complete',
         results,
-        query: query.trim(),
+        query: keyword,
         updatedAt: Date.now(),
-      } satisfies SearchCachePayload)
-    );
+      } satisfies SearchCachePayload,
+    });
   } catch {
     // ignore storage failures
   }

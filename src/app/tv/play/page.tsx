@@ -2,12 +2,14 @@
 
 import {
   AlertTriangle,
+  Check,
   Heart,
   Info,
   ListVideo,
   Loader2,
   Maximize,
   MessageCircle,
+  Minimize,
   Pause,
   Play,
   RotateCcw,
@@ -50,6 +52,11 @@ import {
   savePlayRecord,
 } from '@/lib/db.client';
 import { loadTVPlayerUpDownAction } from '@/lib/tv-preferences';
+import {
+  findTVSourceTestCacheEntry,
+  readTVSourceTestCache,
+  TVSourceTestCacheEntry,
+} from '@/lib/tv-source-test-cache';
 import {
   mergeTVBoxBridgePlaybackSources,
   restoreTVBoxBridgePlaybackLine,
@@ -95,6 +102,13 @@ const TV_EPISODE_FOCUS_GROUPS = [
 type TVEpisodeFocusGroup = (typeof TV_EPISODE_FOCUS_GROUPS)[number];
 type TVEpisodeFocusDirection = 'up' | 'down' | 'left' | 'right';
 type TVPlayerDialog = 'episodes' | 'detail' | 'danmaku';
+type TVFullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+type TVFullscreenElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
 
 type TVDanmakuSettings = {
   fontSize: number;
@@ -107,6 +121,40 @@ const DEFAULT_TV_DANMAKU_SETTINGS: TVDanmakuSettings = {
   displayArea: 42,
   opacity: 0.75,
 };
+
+function getPlaySourceChipMeta(
+  item: SearchResult,
+  cache: Record<string, TVSourceTestCacheEntry>
+) {
+  const lines = getTVBoxBridgeLines(item);
+  const activeLine = getActiveTVBoxBridgeLine(item);
+  const episodeCount =
+    activeLine?.episodes.length ??
+    item.episodes?.length ??
+    lines[0]?.episodes.length ??
+    0;
+  const cacheLine = item.activeLine || activeLine?.name;
+  const entry = findTVSourceTestCacheEntry(
+    cache,
+    item.source,
+    item.id,
+    cacheLine
+  );
+  const parts: string[] = [];
+
+  if (entry?.quality && entry.quality !== '未知') parts.push(entry.quality);
+  if (episodeCount > 0) parts.push(`${episodeCount} 集`);
+  if (entry && entry.pingTime > 0) parts.push(`${entry.pingTime}ms`);
+  if (entry?.loadSpeed && entry.loadSpeed !== '未知') {
+    parts.push(entry.loadSpeed);
+  }
+  if (!entry) {
+    if (lines.length > 1) parts.push(`${lines.length} 条线路`);
+    if (parts.length === 0 && item.year) parts.push(item.year);
+  }
+
+  return parts.length > 0 ? parts.join(' · ') : entry ? '已验证' : '暂无测速';
+}
 
 function loadTVVolumeState() {
   if (typeof window === 'undefined') return { volume: 1, muted: false };
@@ -414,6 +462,11 @@ function TVPlayClient() {
   const [showEpisodes, setShowEpisodes] = useState(false);
   const [showDetail, setShowDetail] = useState(false);
   const [showDanmakuSettings, setShowDanmakuSettings] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenHint, setFullscreenHint] = useState('');
+  const [sourceTestCache, setSourceTestCache] = useState<
+    Record<string, TVSourceTestCacheEntry>
+  >({});
   const [toggleCommand, setToggleCommand] = useState(0);
   const [retryNonce, setRetryNonce] = useState(0);
   const [startTime, setStartTime] = useState(0);
@@ -490,6 +543,7 @@ function TVPlayClient() {
   const idleTimerRef = useRef<number | null>(null);
   const volumeHintTimerRef = useRef<number | null>(null);
   const seekHintTimerRef = useRef<number | null>(null);
+  const fullscreenHintTimerRef = useRef<number | null>(null);
   const menuKeyTimeRef = useRef(0);
   const spawnedDanmakuRef = useRef<Set<string>>(new Set());
   const lastDanmakuTimeRef = useRef(0);
@@ -519,6 +573,49 @@ function TVPlayClient() {
   const playbackParams = searchParams.toString();
   const bridgeLines = getTVBoxBridgeLines(detail || {});
   const activeBridgeLine = getActiveTVBoxBridgeLine(detail || {});
+
+  useEffect(() => {
+    const syncFullscreenState = () => {
+      const doc = document as TVFullscreenDocument;
+      const fullscreenElement =
+        doc.fullscreenElement || doc.webkitFullscreenElement;
+      const root = document.querySelector<HTMLElement>(
+        '[data-tv-player-root]'
+      );
+      setIsFullscreen(
+        Boolean(
+          fullscreenElement &&
+            (!root ||
+              fullscreenElement === root ||
+              root.contains(fullscreenElement))
+        )
+      );
+    };
+
+    syncFullscreenState();
+    document.addEventListener('fullscreenchange', syncFullscreenState);
+    document.addEventListener('webkitfullscreenchange', syncFullscreenState);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreenState);
+      document.removeEventListener(
+        'webkitfullscreenchange',
+        syncFullscreenState
+      );
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showEpisodes) return;
+    setSourceTestCache(readTVSourceTestCache());
+  }, [detail, showEpisodes, sources]);
+
+  useEffect(() => {
+    return () => {
+      if (fullscreenHintTimerRef.current) {
+        window.clearTimeout(fullscreenHintTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     // 手动切源/线路已经更新详情，URL 同步后无需再加载默认线路。
@@ -968,12 +1065,69 @@ function TVPlayClient() {
     setMuted(next);
   };
 
-  const toggleFullscreen = () => {
-    const root = document.querySelector<HTMLElement>('[data-tv-player-root]');
+  const showFullscreenHint = (message: string) => {
+    setFullscreenHint(message);
+    if (fullscreenHintTimerRef.current) {
+      window.clearTimeout(fullscreenHintTimerRef.current);
+    }
+    fullscreenHintTimerRef.current = window.setTimeout(() => {
+      setFullscreenHint('');
+      fullscreenHintTimerRef.current = null;
+    }, 3200);
+  };
+
+  const toggleFullscreen = async () => {
+    const root = document.querySelector<TVFullscreenElement>(
+      '[data-tv-player-root]'
+    );
     if (!root) return;
-    if (document.fullscreenElement)
-      document.exitFullscreen().catch(() => undefined);
-    else root.requestFullscreen?.().catch(() => undefined);
+    const doc = document as TVFullscreenDocument;
+    const fullscreenElement =
+      doc.fullscreenElement || doc.webkitFullscreenElement;
+    if (fullscreenHintTimerRef.current) {
+      window.clearTimeout(fullscreenHintTimerRef.current);
+      fullscreenHintTimerRef.current = null;
+    }
+    setFullscreenHint('');
+
+    try {
+      if (fullscreenElement) {
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        } else {
+          throw new Error('Fullscreen exit is not supported');
+        }
+        setIsFullscreen(false);
+      } else {
+        const requestFullscreen =
+          root.requestFullscreen || root.webkitRequestFullscreen;
+        if (!requestFullscreen) {
+          showFullscreenHint(
+            '当前设备不支持页面全屏，请使用系统全屏或横屏播放'
+          );
+          return;
+        }
+        await requestFullscreen.call(root);
+        setIsFullscreen(true);
+      }
+    } catch {
+      const activeFullscreenElement =
+        doc.fullscreenElement || doc.webkitFullscreenElement;
+      setIsFullscreen(
+        Boolean(
+          activeFullscreenElement &&
+            (activeFullscreenElement === root ||
+              root.contains(activeFullscreenElement))
+        )
+      );
+      showFullscreenHint(
+        fullscreenElement
+          ? '无法退出全屏，请按 Esc 重试'
+          : '无法进入全屏，请检查浏览器权限后重试'
+      );
+    }
   };
 
   const revealPanel = useCallback(() => {
@@ -1243,9 +1397,15 @@ function TVPlayClient() {
         const now = Date.now();
         if (now - menuKeyTimeRef.current < REMOTE_KEY_DEDUPE_MS) return;
         menuKeyTimeRef.current = now;
-        if (showPanel || showEpisodes || showDanmakuSettings) {
+        if (
+          showPanel ||
+          showEpisodes ||
+          showDetail ||
+          showDanmakuSettings
+        ) {
           setShowPanel(false);
           setShowEpisodes(false);
+          setShowDetail(false);
           setShowDanmakuSettings(false);
           blurTVPlayerControl();
         } else {
@@ -1508,9 +1668,15 @@ function TVPlayClient() {
         const now = Date.now();
         if (now - menuKeyTimeRef.current < REMOTE_KEY_DEDUPE_MS) return;
         menuKeyTimeRef.current = now;
-        if (showPanel || showEpisodes || showDanmakuSettings) {
+        if (
+          showPanel ||
+          showEpisodes ||
+          showDetail ||
+          showDanmakuSettings
+        ) {
           setShowPanel(false);
           setShowEpisodes(false);
+          setShowDetail(false);
           setShowDanmakuSettings(false);
           blurTVPlayerControl();
         } else {
@@ -1849,16 +2015,27 @@ function TVPlayClient() {
               )}
             </button>
             <button
-              aria-label='全屏'
-              onClick={toggleFullscreen}
+              type='button'
+              aria-label={isFullscreen ? '退出全屏' : '全屏'}
+              aria-pressed={isFullscreen}
+              title={isFullscreen ? '退出全屏' : '全屏'}
+              onClick={() => void toggleFullscreen()}
               data-tv-player-control
               className='tv-focusable h-14 w-14 rounded-lg bg-[#232325] p-4 outline-none hover:bg-[#303033]'
             >
-              <Maximize
-                strokeWidth={1.5}
-                aria-hidden='true'
-                className='h-[18px] w-[18px]'
-              />
+              {isFullscreen ? (
+                <Minimize
+                  strokeWidth={1.5}
+                  aria-hidden='true'
+                  className='h-[18px] w-[18px]'
+                />
+              ) : (
+                <Maximize
+                  strokeWidth={1.5}
+                  aria-hidden='true'
+                  className='h-[18px] w-[18px]'
+                />
+              )}
             </button>
             <span className='shrink-0 whitespace-nowrap px-2 text-lg tabular-nums text-[#a1a1a6]'>
               {formatTVTime(time.current)} / {formatTVTime(time.duration)}
@@ -1926,25 +2103,50 @@ function TVPlayClient() {
             </div>
             <div className='-mx-2 flex gap-3 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none]'>
               {sources.length > 0 ? (
-                sources.map((item) => (
-                  <button
-                    key={`${item.source}-${item.id}`}
-                    onClick={() => switchSource(item)}
-                    data-tv-player-control
-                    aria-pressed={
-                      detail.source === item.source && detail.id === item.id
-                    }
-                    title={item.source_name || item.source}
-                    data-tv-episode-focus-group='sources'
-                    className={`tv-focusable min-h-14 max-w-[calc(100vw-112px)] shrink-0 cursor-pointer truncate rounded-lg px-4 py-3 lg:max-w-80 text-xl font-medium outline-none hover:bg-[#303033] ${
-                      detail.source === item.source && detail.id === item.id
-                        ? 'bg-[#303033]'
-                        : 'bg-[#232325]'
-                    }`}
-                  >
-                    {item.source_name || item.source}
-                  </button>
-                ))
+                sources.map((item) => {
+                  const isCurrentSource =
+                    detail.source === item.source && detail.id === item.id;
+                  const name = item.source_name || item.source;
+                  const meta = getPlaySourceChipMeta(item, sourceTestCache);
+                  return (
+                    <button
+                      key={`${item.source}-${item.id}`}
+                      type='button'
+                      onClick={() => switchSource(item)}
+                      data-tv-player-control
+                      aria-pressed={isCurrentSource}
+                      aria-current={isCurrentSource ? 'true' : undefined}
+                      title={`${name} · ${meta}`}
+                      data-tv-episode-focus-group='sources'
+                      className={`tv-focusable flex min-h-16 w-56 max-w-[calc(100vw-112px)] shrink-0 cursor-pointer flex-col items-start justify-center gap-1 rounded-xl border-2 px-4 py-3 text-left outline-none lg:w-72 ${
+                        isCurrentSource
+                          ? 'border-emerald-400 bg-emerald-500/15 text-white ring-2 ring-emerald-400/25'
+                          : 'border-white/10 bg-[#232325] text-[#ededed] hover:border-white/30 hover:bg-[#303033]'
+                      }`}
+                    >
+                      <span className='flex w-full min-w-0 items-center gap-2'>
+                        {isCurrentSource && (
+                          <Check
+                            strokeWidth={2}
+                            aria-hidden='true'
+                            className='h-4 w-4 shrink-0 text-emerald-300'
+                          />
+                        )}
+                        <span className='min-w-0 flex-1 truncate text-xl font-medium'>
+                          {name}
+                        </span>
+                        {isCurrentSource && (
+                          <span className='shrink-0 rounded bg-emerald-400/20 px-1.5 py-0.5 text-xs font-semibold text-emerald-200'>
+                            当前
+                          </span>
+                        )}
+                      </span>
+                      <span className='block w-full truncate text-sm tabular-nums text-[#a1a1a6]'>
+                        {meta}
+                      </span>
+                    </button>
+                  );
+                })
               ) : (
                 <span className='text-xl text-[#8d8d93]'>暂无其他播放源</span>
               )}
@@ -2233,6 +2435,15 @@ function TVPlayClient() {
       {digitBuffer && (
         <div className='absolute right-6 top-24 rounded-2xl bg-[#19191b]/95 px-6 py-4 text-4xl font-medium text-[#ededed]'>
           第 {digitBuffer} 集
+        </div>
+      )}
+      {fullscreenHint && (
+        <div
+          role='status'
+          aria-live='polite'
+          className='pointer-events-none absolute left-1/2 top-24 z-50 -translate-x-1/2 rounded-xl border border-white/10 bg-[#19191b]/95 px-5 py-3 text-lg text-[#ededed] shadow-lg'
+        >
+          {fullscreenHint}
         </div>
       )}
       {showVolumeHint && !showPanel && !showEpisodes && (

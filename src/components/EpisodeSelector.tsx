@@ -1315,6 +1315,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
   // 处理换源tab点击，只在点击时才搜索
   const handleSourceTabClick = () => {
+    if (isRoomMember) return;
     setActiveTab('sources');
   };
 
@@ -1485,12 +1486,19 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   return (
     <div className='md:ml-2 px-4 py-0 h-full rounded-xl bg-black/10 dark:bg-white/5 flex flex-col border border-white/0 dark:border-white/30 overflow-hidden'>
       {/* 主要的 Tab 切换 - 无缝融入设计 */}
-      <div className='flex mb-1 -mx-6 flex-shrink-0'>
+      <div
+        role='tablist'
+        aria-label='选集、换源与弹幕'
+        className='flex mb-1 -mx-6 flex-shrink-0'
+      >
         {/* 选集选项卡 */}
-        <div
+        <button
+          type='button'
+          role='tab'
+          aria-selected={activeTab === 'episodes'}
+          disabled={isRoomMember}
           onClick={() => !isRoomMember && setActiveTab('episodes')}
-          className={`flex-1 py-3 px-6 text-center transition-all duration-200 font-medium relative
-            ${isRoomMember ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}
+          className={`relative flex-1 cursor-pointer py-3 px-6 text-center font-medium transition-all duration-200 outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-green-500 disabled:cursor-not-allowed disabled:opacity-50
             ${activeTab === 'episodes'
               ? 'text-green-600 dark:text-green-400'
               : inactiveTabClass
@@ -1498,14 +1506,21 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           `.trim()}
         >
           选集
-          {isRoomMember && <span className="ml-1 text-xs">🔒</span>}
-        </div>
+          {isRoomMember && (
+            <span className='ml-1 text-xs' aria-hidden='true'>
+              🔒
+            </span>
+          )}
+        </button>
 
         {/* 换源选项卡 */}
-        <div
-          onClick={() => !isRoomMember && handleSourceTabClick()}
-          className={`flex-1 py-3 px-6 text-center transition-all duration-200 font-medium relative
-            ${isRoomMember ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}
+        <button
+          type='button'
+          role='tab'
+          aria-selected={activeTab === 'sources'}
+          disabled={isRoomMember}
+          onClick={handleSourceTabClick}
+          className={`relative flex-1 cursor-pointer py-3 px-6 text-center font-medium transition-all duration-200 outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-green-500 disabled:cursor-not-allowed disabled:opacity-50
             ${activeTab === 'sources'
               ? 'text-green-600 dark:text-green-400'
               : inactiveTabClass
@@ -1513,13 +1528,20 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           `.trim()}
         >
           换源
-          {isRoomMember && <span className="ml-1 text-xs">🔒</span>}
-        </div>
+          {isRoomMember && (
+            <span className='ml-1 text-xs' aria-hidden='true'>
+              🔒
+            </span>
+          )}
+        </button>
 
         {/* 弹幕选项卡 */}
-        <div
+        <button
+          type='button'
+          role='tab'
+          aria-selected={activeTab === 'danmaku'}
           onClick={() => setActiveTab('danmaku')}
-          className={`flex-1 py-3 px-6 text-center cursor-pointer transition-all duration-200 font-medium
+          className={`relative flex-1 cursor-pointer py-3 px-6 text-center font-medium transition-all duration-200 outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-green-500
             ${activeTab === 'danmaku'
               ? 'text-green-600 dark:text-green-400'
               : inactiveTabClass
@@ -1527,7 +1549,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           `.trim()}
         >
           弹幕
-        </div>
+        </button>
       </div>
 
       {/* 弹幕 Tab 内容 */}
@@ -1736,7 +1758,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
               <button
                 onClick={retestAllSources}
                 disabled={isRetestingAll || retestingSources.size > 0 || isInitialTesting}
-                className={`text-xs font-medium transition-colors ${
+                className={`min-h-8 text-sm font-medium transition-colors ${
                   isRetestingAll || retestingSources.size > 0 || isInitialTesting
                     ? disabledTextClass
                     : 'text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 cursor-pointer'
@@ -1815,14 +1837,14 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                         onClick={() =>
                           !isCurrentSource && handleSourceClick(source)
                         }
-                        className={`flex min-w-0 w-full items-start gap-3 px-2 py-3 rounded-lg transition-all select-none duration-200 relative
+                        className={`flex min-w-0 w-full items-start gap-4 rounded-xl px-3 py-4 transition-all select-none duration-200 relative
                       ${isCurrentSource
                          ? 'bg-green-500/10 dark:bg-green-500/20 border-green-500/30 border'
                           : 'hover:bg-gray-200/50 dark:hover:bg-white/10 hover:scale-[1.02] cursor-pointer'
                           }`.trim()}
                       >
                         {/* 封面 */}
-                        <div className='flex-shrink-0 w-12 h-20 bg-gray-300 dark:bg-gray-600 rounded overflow-hidden flex items-center justify-center'>
+                        <div className='flex-shrink-0 w-14 h-24 bg-gray-300 dark:bg-gray-600 rounded overflow-hidden flex items-center justify-center'>
                           {source.source === 'directplay' ? (
                             <LinkIcon className='w-6 h-6 text-blue-500' />
                           ) : source.poster ? (
@@ -1840,11 +1862,11 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                         </div>
 
                         {/* 信息区域 */}
-                        <div className='flex-1 min-w-0 flex flex-col justify-between min-h-20 gap-1'>
+                        <div className='flex-1 min-w-0 flex flex-col justify-between min-h-24 gap-2'>
                           {/* 标题和分辨率 - 顶部 */}
-                          <div className='flex items-start justify-between gap-3 h-6'>
+                          <div className='flex items-start justify-between gap-3 min-h-7'>
                             <div className='flex-1 min-w-0 relative group/title'>
-                              <h3 className={`font-medium text-base truncate ${sourceTitleClass} leading-none`}>
+                              <h3 className={`font-medium text-lg truncate ${sourceTitleClass} leading-6`}>
                                 {source.title}
                               </h3>
                               {/* 标题级别的 tooltip - 第一个元素不显示 */}
@@ -1868,7 +1890,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                           ? `${videoInfo.reason}，不支持测速`
                                           : '不支持测速'
                                       }
-                                      className='bg-gray-500/10 dark:bg-gray-400/20 text-gray-500 dark:text-gray-400 px-1.5 py-0 rounded text-xs flex-shrink-0 min-w-[50px] text-center'
+                                      className='bg-gray-500/10 dark:bg-gray-400/20 text-gray-500 dark:text-gray-400 px-2 py-0.5 rounded text-sm flex-shrink-0 min-w-[56px] text-center'
                                     >
                                       不支持测速
                                     </div>
@@ -1876,7 +1898,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                 }
                                 if (videoInfo.hasError) {
                                   return (
-                                    <div className='bg-gray-500/10 dark:bg-gray-400/20 text-red-600 dark:text-red-400 px-1.5 py-0 rounded text-xs flex-shrink-0 min-w-[50px] text-center'>
+                                    <div className='bg-gray-500/10 dark:bg-gray-400/20 text-red-600 dark:text-red-400 px-2 py-0.5 rounded text-sm flex-shrink-0 min-w-[56px] text-center'>
                                       {videoInfo.errorType === 'timeout'
                                         ? '超时'
                                         : '无法访问'}
@@ -1898,7 +1920,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
                                   return (
                                     <div
-                                      className={`bg-gray-500/10 dark:bg-gray-400/20 ${textColorClasses} px-1.5 py-0 rounded text-xs flex-shrink-0 min-w-[50px] text-center`}
+                                      className={`bg-gray-500/10 dark:bg-gray-400/20 ${textColorClasses} px-2 py-0.5 rounded text-sm flex-shrink-0 min-w-[56px] text-center`}
                                     >
                                       {videoInfo.quality}
                                     </div>
@@ -1912,7 +1934,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
                           {/* 源名称和集数信息 - 垂直居中 */}
                           <div className='flex min-w-0 items-center justify-between gap-2'>
-                            <span title={source.source_name} className={`min-w-0 truncate text-xs px-2 py-1 border rounded ${sourcePillTextClass} ${
+                            <span title={source.source_name} className={`min-w-0 truncate text-sm px-2.5 py-1.5 border rounded ${sourcePillTextClass} ${
                               source.source === 'xiaoya' ? 'border-blue-500' : isNetdiskSource(source.source) ? 'border-purple-500' : source.source === 'openlist' || source.source === 'emby' || source.source?.startsWith('emby_')
                            ? 'border-yellow-500'
                                 : isTVBoxBridgeSource(source.source) ? 'border-cyan-500'
@@ -1921,7 +1943,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                               {source.source_name}
                             </span>
                             {activeEpisodeCount > 1 && (
-                              <span className={`shrink-0 whitespace-nowrap text-xs ${faintTextClass} font-medium`}>
+                              <span className={`shrink-0 whitespace-nowrap text-sm ${faintTextClass} font-medium`}>
                                 {activeEpisodeCount} 集
                               </span>
                             )}
@@ -1992,7 +2014,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                         );
                                       }
                                     }}
-                                    className={`flex-shrink-0 flex items-center gap-1 px-2 py-0.5 rounded border text-xs transition-colors ${
+                                    className={`flex-shrink-0 flex min-h-8 items-center gap-1.5 rounded border px-2.5 py-1.5 text-sm transition-colors ${
                                       lineInfo?.hasError
                                         ? 'border-red-500/40 text-red-600 dark:text-red-400'
                                         : isActive
@@ -2006,12 +2028,12 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                   >
                                     {line.name}
                                     {lineInfo && lineInfo.unsupported && (
-                                      <span className='text-[10px] opacity-70'>
+                                      <span className='text-xs opacity-70'>
                                         不支持测速
                                       </span>
                                     )}
                                     {isLineTesting && (
-                                      <span className='text-[10px] opacity-70'>
+                                      <span className='text-xs opacity-70'>
                                         测速中
                                       </span>
                                     )}
@@ -2019,7 +2041,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                       !lineInfo.hasError &&
                                       !lineInfo.unsupported &&
                                       lineInfo.loadSpeed !== '未知' && (
-                                        <span className='text-[10px] opacity-70'>
+                                        <span className='text-xs opacity-70'>
                                           {lineInfo.loadSpeed}
                                         </span>
                                       )}
@@ -2051,7 +2073,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                     return next;
                                   })
                                 }
-                                className={`flex items-center gap-1 self-start px-1.5 py-0.5 rounded text-[11px] transition-colors ${
+                                className={`flex min-h-8 items-center gap-1.5 self-start rounded px-2 py-1 text-xs transition-colors ${
                                   linePanelOpen
                                     ? 'text-green-600 dark:text-green-400 bg-green-500/10'
                                     : `${
@@ -2066,9 +2088,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                 }`}
                               >
                                 {linePanelOpen ? (
-                                  <ChevronUp className='w-3 h-3' />
+                                  <ChevronUp className='w-4 h-4' />
                                 ) : (
-                                  <ChevronDown className='w-3 h-3' />
+                                  <ChevronDown className='w-4 h-4' />
                                 )}
                                 线路测速 · {bridgeLines.length} 条
                               </button>
@@ -2125,7 +2147,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                             );
                                           }
                                         }}
-                                        className={`w-full min-w-0 flex flex-col items-stretch gap-1.5 overflow-hidden px-2 py-2 text-left text-xs rounded transition-colors ${
+                                        className={`w-full min-w-0 flex flex-col items-stretch gap-1.5 overflow-hidden rounded px-3 py-2.5 text-left text-sm transition-colors ${
                                           lineActive
                                             ? 'bg-green-500/15 text-green-700 dark:text-green-300'
                                             : `${sourcePillTextClass} ${
@@ -2136,17 +2158,17 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                         }`}
                                       >
                                         <span className='flex min-w-0 items-start gap-2'>
-                                          <span title={line.name} className='min-w-0 flex-1 truncate leading-5'>
+                                          <span title={line.name} className='min-w-0 flex-1 truncate leading-6'>
                                             {line.name}
                                           </span>
                                           {lineActive && (
-                                            <span className='shrink-0 whitespace-nowrap text-[10px] leading-5 px-1 rounded bg-green-500/20 text-green-700 dark:text-green-300'>
+                                            <span className='shrink-0 whitespace-nowrap text-xs leading-6 px-1.5 rounded bg-green-500/20 text-green-700 dark:text-green-300'>
                                               当前
                                             </span>
                                           )}
                                           {!lineSpeed && (
                                             <span
-                                              className={`min-w-0 max-w-[55%] break-words text-right text-[11px] leading-5 ${
+                                              className={`min-w-0 max-w-[55%] break-words text-right text-xs leading-6 ${
                                                 lineInfo?.hasError
                                                   ? 'text-red-500/90 dark:text-red-400'
                                                   : useLightTextOnBackdrop
@@ -2195,7 +2217,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                           )}
 
                           {/* 网络信息 - 底部 */}
-                          <div className='flex min-w-0 flex-wrap items-end justify-between gap-x-3 gap-y-1 min-h-6'>
+                          <div className='flex min-w-0 flex-wrap items-end justify-between gap-x-3 gap-y-1 min-h-7'>
                             <div className='flex min-w-0 flex-wrap items-end gap-x-3 gap-y-1'>
                               {(() => {
                                 const sourceKey = getSourceInfoKey(source);
@@ -2203,22 +2225,22 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                 if (videoInfo) {
                                   if (videoInfo.unsupported) {
                                     return (
-                                      <div className='text-gray-500 dark:text-gray-400 font-medium text-xs'>
+                                      <div className='text-gray-500 dark:text-gray-400 font-medium text-sm'>
                                         不支持测速
                                       </div>
                                     );
                                   }
                                   if (!videoInfo.hasError) {
                                     return (
-                                      <div className='flex min-w-0 flex-wrap items-end gap-x-3 gap-y-1 text-xs'>
-                                        <div className='whitespace-nowrap text-green-600 dark:text-green-400 font-medium text-xs'>
+                                      <div className='flex min-w-0 flex-wrap items-end gap-x-3 gap-y-1 text-sm'>
+                                        <div className='whitespace-nowrap text-green-600 dark:text-green-400 font-medium text-sm'>
                                           {videoInfo.loadSpeed}
                                         </div>
-                                        <div className='whitespace-nowrap text-orange-600 dark:text-orange-400 font-medium text-xs'>
+                                        <div className='whitespace-nowrap text-orange-600 dark:text-orange-400 font-medium text-sm'>
                                           {videoInfo.pingTime}ms
                                         </div>
                                         {videoInfo.bitrate && videoInfo.bitrate !== '未知' && (
-                                          <div className='whitespace-nowrap text-purple-600 dark:text-purple-400 font-medium text-xs'>
+                                          <div className='whitespace-nowrap text-purple-600 dark:text-purple-400 font-medium text-sm'>
                                             {videoInfo.bitrate}
                                           </div>
                                         )}
@@ -2226,7 +2248,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                     );
                                   } else {
                                     return (
-                                      <div className='text-red-500/90 dark:text-red-400 font-medium text-xs'>
+                                      <div className='text-red-500/90 dark:text-red-400 font-medium text-sm'>
                                         {videoInfo.errorType === 'timeout'
                                           ? '测速超时'
                                           : '源无法访问'}
@@ -2257,7 +2279,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                   <button
                                     onClick={(e) => handleRetestSource(source, e)}
                                     disabled={isTesting}
-                                    className={`text-xs font-medium transition-colors ${
+                                    className={`min-h-8 text-sm font-medium transition-colors ${
                                       isTesting
                                         ? disabledTextClass
                                         : 'text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 cursor-pointer'

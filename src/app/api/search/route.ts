@@ -7,6 +7,7 @@ import { getAvailableApiSites, getCacheTime, getConfig } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
 import { getProxyToken } from '@/lib/emby-token';
 import { hasFeaturePermission } from '@/lib/permissions';
+import { normalizeSearchTitle, rankSearchResults } from '@/lib/search-ranking';
 import {
   executeSavedSourceScript,
   listEnabledSourceScripts,
@@ -24,16 +25,15 @@ export const runtime = 'nodejs';
 const SOURCE_SEARCH_TIMEOUT_MS = 8000;
 const FAST_SEARCH_SOURCE_LIMIT = 8;
 const TITLE_TRAILER_PATTERN = /(预告|预告片|花絮|片段|抢先看|先导片)/;
-
-function normalizeMatchTitle(input: string): string {
-  return (input || '')
-    .toLowerCase()
-    .replace(/[\s\u3000·•・\-–—_.,，。!！?？:：'"“”‘’()（）[\]【】]/g, '');
-}
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store',
+  'CDN-Cache-Control': 'no-store',
+  'Vercel-CDN-Cache-Control': 'no-store',
+};
 
 /** 按归一化标题收窄 /api/search 结果（用于播放页：避免把 11MB 全量结果发给客户端） */
 function filterResultsByMatchTitle(results: any[], matchTitle: string): any[] {
-  const target = normalizeMatchTitle(matchTitle);
+  const target = normalizeSearchTitle(matchTitle);
   if (!target) return results;
 
   const bestBySource = new Map<
@@ -44,7 +44,7 @@ function filterResultsByMatchTitle(results: any[], matchTitle: string): any[] {
 
   for (const result of results) {
     const title = typeof result?.title === 'string' ? result.title : '';
-    const normalized = normalizeMatchTitle(title);
+    const normalized = normalizeSearchTitle(title);
     if (!normalized) continue;
     const exact = normalized === target;
     if (exact) hasExact = true;
@@ -86,13 +86,14 @@ function prepareSearchResults(
   results: any[],
   weightMap: Map<string, number>,
   options: {
+    query?: string | null;
     matchTitle?: string | null;
     disableYellowFilter?: boolean;
   }
 ): any[] {
   let flattenedResults = results.map((result) => ({
     ...result,
-    weight: result.weight ?? (weightMap.get(result.source) ?? 0),
+    weight: result.weight ?? weightMap.get(result.source) ?? 0,
   }));
 
   if (options.matchTitle) {
@@ -109,14 +110,10 @@ function prepareSearchResults(
     });
   }
 
-  // 按权重降序排序
-  flattenedResults.sort((a, b) => {
-    const weightA = a.weight ?? 0;
-    const weightB = b.weight ?? 0;
-    return weightB - weightA;
+  return rankSearchResults(flattenedResults, {
+    query: options.query,
+    matchTitle: options.matchTitle,
   });
-
-  return flattenedResults;
 }
 
 export async function GET(request: NextRequest) {
@@ -190,6 +187,7 @@ export async function GET(request: NextRequest) {
     try {
       const apiResults = (await Promise.all(searchPromises)).flat();
       const flattenedResults = prepareSearchResults(apiResults, weightMap, {
+        query,
         matchTitle,
         disableYellowFilter: config.SiteConfig.DisableYellowFilter,
       });
@@ -201,11 +199,7 @@ export async function GET(request: NextRequest) {
           searchedSources: searchApiSites.length,
         },
         {
-          headers: {
-            'Cache-Control': 'no-store',
-            'CDN-Cache-Control': 'no-store',
-            'Vercel-CDN-Cache-Control': 'no-store',
-          },
+          headers: NO_STORE_HEADERS,
         }
       );
     } catch (error) {
@@ -455,27 +449,23 @@ export async function GET(request: NextRequest) {
       ],
       weightMap,
       {
+        query,
         matchTitle,
         disableYellowFilter: config.SiteConfig.DisableYellowFilter,
       }
     );
 
-    const cacheTime = await getCacheTime();
-
     if (flattenedResults.length === 0) {
-      // no cache if empty
-      return NextResponse.json({ results: [] }, { status: 200 });
+      return NextResponse.json(
+        { results: [] },
+        { status: 200, headers: NO_STORE_HEADERS }
+      );
     }
 
     return NextResponse.json(
       { results: flattenedResults },
       {
-        headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-          'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Netlify-Vary': 'query',
-        },
+        headers: NO_STORE_HEADERS,
       }
     );
   } catch (error) {

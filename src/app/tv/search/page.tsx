@@ -1,6 +1,13 @@
 'use client';
 
-import { Film, Loader2, Search } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Film,
+  Loader2,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import {
   FormEvent,
@@ -12,6 +19,7 @@ import {
 } from 'react';
 
 import { addSearchHistory, getSearchHistory } from '@/lib/db.client';
+import { writeSearchCache } from '@/lib/search-client-cache';
 import {
   getTVSearchGroupKey,
   getTVSearchType,
@@ -21,8 +29,9 @@ import {
 import { SearchResult } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
 
-import { cacheTVSearchResults } from '@/components/tv/player/utils';
 import TVLayout from '@/components/tv/TVLayout';
+
+const RESULTS_PER_PAGE = 18;
 
 const hot = [
   '庆余年',
@@ -64,22 +73,61 @@ function getInitialQuery(searchParams?: TVSearchPageProps['searchParams']) {
   return (Array.isArray(value) ? value[0] : value)?.trim() || '';
 }
 
+function getResultKey(item: SearchResult) {
+  return JSON.stringify([item.source, item.id]);
+}
+
 function mergeSearchResults(
-  primary: SearchResult[],
-  secondary: SearchResult[]
+  fastResults: SearchResult[],
+  fullResults: SearchResult[]
 ): SearchResult[] {
+  const fullByKey = new Map<string, SearchResult>();
+  for (const item of fullResults) {
+    if (!item) continue;
+    const key = getResultKey(item);
+    if (!fullByKey.has(key)) fullByKey.set(key, item);
+  }
+
   const seen = new Set<string>();
   const merged: SearchResult[] = [];
 
-  for (const item of [...primary, ...secondary]) {
+  for (const item of fastResults) {
     if (!item) continue;
-    const key = JSON.stringify([item.source, item.id]);
+    const key = getResultKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(fullByKey.get(key) || item);
+  }
+
+  for (const item of fullResults) {
+    if (!item) continue;
+    const key = getResultKey(item);
     if (seen.has(key)) continue;
     seen.add(key);
     merged.push(item);
   }
 
   return merged;
+}
+
+function writeFinalSearchCache(query: string, results: SearchResult[]) {
+  const keyword = query.trim();
+  if (!keyword || typeof window === 'undefined') return;
+
+  try {
+    writeSearchCache({
+      storage: window.sessionStorage,
+      key: `search_cache_${keyword}`,
+      payload: {
+        status: 'complete',
+        results,
+        query: keyword,
+        updatedAt: Date.now(),
+      },
+    });
+  } catch {
+    // sessionStorage may be unavailable
+  }
 }
 
 async function fetchTVSearch(
@@ -92,7 +140,7 @@ async function fetchTVSearch(
 
   const response = await fetch(`/api/search?${params.toString()}`, {
     signal,
-    cache: fast ? 'no-store' : 'default',
+    cache: 'no-store',
   });
   if (!response.ok) throw new Error('搜索失败');
 
@@ -119,8 +167,10 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [refining, setRefining] = useState(false);
+  const [fullFailed, setFullFailed] = useState(false);
   const [searched, setSearched] = useState('');
   const [error, setError] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
   const firstResultRef = useRef<HTMLButtonElement | null>(null);
   const autoSearchedQueryRef = useRef('');
   const searchIdRef = useRef(0);
@@ -140,6 +190,41 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
     };
   }, []);
 
+  const runFullSearch = useCallback(
+    async (
+      q: string,
+      fastResults: SearchResult[],
+      searchId: number,
+      controller: AbortController
+    ) => {
+      const isCurrent = () =>
+        searchIdRef.current === searchId && !controller.signal.aborted;
+
+      try {
+        const fullResults = await fetchTVSearch(q, false, controller.signal);
+        if (!isCurrent()) return;
+
+        const mergedResults = mergeSearchResults(fastResults, fullResults);
+        setResults(mergedResults);
+        writeFinalSearchCache(q, mergedResults);
+        setError('');
+        setFullFailed(false);
+        setRefining(false);
+        setLoading(false);
+      } catch (err) {
+        if (!isCurrent()) return;
+        setRefining(false);
+        setLoading(false);
+        if (fastResults.length > 0) {
+          setFullFailed(true);
+        } else {
+          setError(err instanceof Error ? err.message : '搜索失败');
+        }
+      }
+    },
+    []
+  );
+
   const runSearch = useCallback(
     (value: string, options?: { updateUrl?: boolean }) => {
       const q = value.trim();
@@ -155,8 +240,10 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
       setSearched(q);
       setLoading(true);
       setRefining(false);
+      setFullFailed(false);
       setError('');
       setResults([]);
+      setCurrentPage(1);
       focusPendingRef.current = true;
       addSearchHistory(q).catch(() => undefined);
 
@@ -193,27 +280,28 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
           setRefining(true);
         }
 
-        try {
-          const fullResults = await fetchTVSearch(q, false, controller.signal);
-          if (!isCurrent()) return;
-          const mergedResults = mergeSearchResults(fullResults, fastResults);
-          setResults(mergedResults);
-          cacheTVSearchResults(q, mergedResults);
-          setError('');
-          setRefining(false);
-          setLoading(false);
-        } catch (err) {
-          if (!isCurrent()) return;
-          setRefining(false);
-          setLoading(false);
-          if (fastResults.length === 0) {
-            setError(err instanceof Error ? err.message : '搜索失败');
-          }
-        }
+        await runFullSearch(q, fastResults, searchId, controller);
       })();
     },
-    []
+    [runFullSearch]
   );
+
+  const retryFullSearch = useCallback(() => {
+    const q = searched.trim();
+    if (!q || results.length === 0) return;
+
+    searchIdRef.current += 1;
+    const searchId = searchIdRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setRefining(true);
+    setFullFailed(false);
+    setError('');
+    focusPendingRef.current = true;
+    void runFullSearch(q, results, searchId, controller);
+  }, [results, runFullSearch, searched]);
 
   useEffect(() => {
     const queryFromLocation =
@@ -278,6 +366,27 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
     });
   }, [results]);
 
+  const totalPages = Math.max(
+    1,
+    Math.ceil(displayResults.length / RESULTS_PER_PAGE)
+  );
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedResults = useMemo(
+    () =>
+      displayResults.slice(
+        (safePage - 1) * RESULTS_PER_PAGE,
+        safePage * RESULTS_PER_PAGE
+      ),
+    [displayResults, safePage]
+  );
+
+  const changePage = (page: number) => {
+    const nextPage = Math.max(1, Math.min(totalPages, page));
+    if (nextPage === safePage) return;
+    focusPendingRef.current = true;
+    setCurrentPage(nextPage);
+  };
+
   useEffect(() => {
     if (
       loading ||
@@ -298,7 +407,7 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
         inline: 'nearest',
       });
     });
-  }, [displayResults.length, error, loading]);
+  }, [displayResults.length, error, loading, refining, safePage]);
 
   return (
     <TVLayout>
@@ -361,6 +470,20 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
                   快速结果已就绪，正在补齐其余源
                 </div>
               )}
+              {fullFailed && !refining && !error && (
+                <button
+                  type='button'
+                  onClick={retryFullSearch}
+                  className='tv-focusable flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-4 text-base font-medium text-amber-100 outline-none hover:bg-amber-500/15'
+                >
+                  <RefreshCw
+                    aria-hidden='true'
+                    strokeWidth={1.5}
+                    className='h-4 w-4'
+                  />
+                  完整聚合失败 · 重试
+                </button>
+              )}
             </div>
             {error ? (
               <div
@@ -396,51 +519,109 @@ export default function TVSearchPage({ searchParams }: TVSearchPageProps) {
                 未找到相关结果
               </div>
             ) : (
-              <div className='grid grid-cols-2 items-start gap-4 md:grid-cols-4 2xl:grid-cols-6'>
-                {displayResults.map((item, index) => (
-                  <button
-                    key={item.key}
-                    type='button'
-                    aria-label={item.title}
-                    ref={index === 0 ? firstResultRef : undefined}
-                    onClick={() => router.push(getTVDetailUrl(item, searched))}
-                    className='tv-focusable cursor-pointer rounded-2xl p-2 text-left outline-none hover:bg-[#232325] focus:bg-[#232325]'
-                  >
-                    <div className='aspect-[2/3] overflow-hidden rounded-lg bg-[#232325]'>
-                      {item.poster ? (
-                        <img
-                          src={processImageUrl(item.poster)}
-                          alt=''
-                          className='h-full w-full object-cover'
-                        />
-                      ) : (
-                        <div className='flex h-full items-center justify-center'>
-                          <Film
-                            className='h-12 w-12 text-[#8d8d93]'
-                            strokeWidth={1.5}
-                            aria-hidden='true'
+              <>
+                <div className='grid grid-cols-2 items-start gap-4 md:grid-cols-4 2xl:grid-cols-6'>
+                  {paginatedResults.map((item, index) => (
+                    <button
+                      key={item.key}
+                      type='button'
+                      aria-label={item.title}
+                      ref={index === 0 ? firstResultRef : undefined}
+                      onClick={() =>
+                        router.push(getTVDetailUrl(item, searched))
+                      }
+                      className='tv-focusable cursor-pointer rounded-2xl p-2 text-left outline-none hover:bg-[#232325] focus:bg-[#232325]'
+                    >
+                      <div className='aspect-[2/3] overflow-hidden rounded-lg bg-[#232325]'>
+                        {item.poster ? (
+                          <img
+                            src={processImageUrl(item.poster)}
+                            alt=''
+                            className='h-full w-full object-cover'
                           />
+                        ) : (
+                          <div className='flex h-full items-center justify-center'>
+                            <Film
+                              className='h-12 w-12 text-[#8d8d93]'
+                              strokeWidth={1.5}
+                              aria-hidden='true'
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <div className='pt-3'>
+                        <div className='line-clamp-1 text-xl font-medium leading-7 text-[#ededed]'>
+                          {item.title}
                         </div>
-                      )}
-                    </div>
-                    <div className='pt-3'>
-                      <div className='line-clamp-1 text-xl font-medium leading-7 text-[#ededed]'>
-                        {item.title}
+                        <div className='mt-1 line-clamp-1 text-lg text-[#a1a1a6]'>
+                          {item.isAggregate
+                            ? `${item.sourceNames.length} 个播放源`
+                            : item.sourceName}
+                        </div>
+                        <div className='mt-2 flex flex-wrap gap-2 text-base tabular-nums text-[#8d8d93]'>
+                          <span>{item.stype === 'movie' ? '电影' : '剧集'}</span>
+                          {item.year && <span>{item.year}</span>}
+                          {item.vodRemarks && <span>{item.vodRemarks}</span>}
+                        </div>
                       </div>
-                      <div className='mt-1 line-clamp-1 text-lg text-[#a1a1a6]'>
-                        {item.isAggregate
-                          ? `${item.sourceNames.length} 个播放源`
-                          : item.sourceName}
-                      </div>
-                      <div className='mt-2 flex flex-wrap gap-2 text-base tabular-nums text-[#8d8d93]'>
-                        <span>{item.stype === 'movie' ? '电影' : '剧集'}</span>
-                        {item.year && <span>{item.year}</span>}
-                        {item.vodRemarks && <span>{item.vodRemarks}</span>}
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
+                    </button>
+                  ))}
+                </div>
+                {totalPages > 1 && (
+                  <nav
+                    aria-label='搜索结果分页'
+                    data-tv-focus-row='horizontal'
+                    className='mt-8 flex flex-wrap items-center justify-center gap-2'
+                  >
+                    <button
+                      type='button'
+                      disabled={safePage === 1}
+                      onClick={() => changePage(safePage - 1)}
+                      className='tv-focusable flex h-12 cursor-pointer items-center gap-1 rounded-lg border border-white/[0.08] bg-[#19191b] px-4 text-lg text-[#ededed] outline-none hover:bg-[#232325] disabled:cursor-not-allowed disabled:opacity-40'
+                    >
+                      <ChevronLeft
+                        aria-hidden='true'
+                        strokeWidth={1.5}
+                        className='h-5 w-5'
+                      />
+                      上一页
+                    </button>
+                    {Array.from({ length: totalPages }, (_, index) => {
+                      const page = index + 1;
+                      const active = page === safePage;
+                      return (
+                        <button
+                          key={page}
+                          type='button'
+                          aria-current={active ? 'page' : undefined}
+                          aria-label={`第 ${page} 页`}
+                          onClick={() => changePage(page)}
+                          className={`tv-focusable h-12 w-12 cursor-pointer rounded-lg border text-lg tabular-nums outline-none ${
+                            active
+                              ? 'border-white/30 bg-[#ededed] text-[#171717] hover:bg-white'
+                              : 'border-white/[0.08] bg-[#19191b] text-[#ededed] hover:bg-[#232325]'
+                          }`}
+                        >
+                          {page}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type='button'
+                      disabled={safePage === totalPages}
+                      onClick={() => changePage(safePage + 1)}
+                      className='tv-focusable flex h-12 cursor-pointer items-center gap-1 rounded-lg border border-white/[0.08] bg-[#19191b] px-4 text-lg text-[#ededed] outline-none hover:bg-[#232325] disabled:cursor-not-allowed disabled:opacity-40'
+                    >
+                      下一页
+                      <ChevronRight
+                        aria-hidden='true'
+                        strokeWidth={1.5}
+                        className='h-5 w-5'
+                      />
+                    </button>
+                  </nav>
+                )}
+              </>
             )}
           </section>
         )}

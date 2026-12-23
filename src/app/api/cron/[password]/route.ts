@@ -340,11 +340,21 @@ async function refreshRecordAndFavorites() {
       users.push(process.env.USERNAME);
     }
 
+    const config = await getConfig();
+    const disabledSourceKeys = new Set(
+      (config.SourceConfig || [])
+        .filter((source) => source.disabled)
+        .map((source) => source.key)
+    );
+
     // 环境变量控制是否跳过特定源（默认为 false，即默认跳过）
     const includeSpecialSources = process.env.CRON_INCLUDE_SPECIAL_SOURCES === 'true';
 
     // 检查是否应该跳过该源
     const shouldSkipSource = (source: string): boolean => {
+      if (disabledSourceKeys.has(source)) {
+        return true;
+      }
       if (includeSpecialSources) {
         return false; // 如果开启了包含特殊源，则不跳过任何源
       }

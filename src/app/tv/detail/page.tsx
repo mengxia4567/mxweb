@@ -32,7 +32,7 @@ import {
 import { getTVSearchType, getTVSearchYear } from '@/lib/tv-search';
 import {
   deleteTVSourceTestCache,
-  makeTVSourceTestCacheKey,
+  findTVSourceTestCacheEntry,
   readTVSourceTestCache,
   TVSourceTestCacheEntry,
   writeTVSourceTestCache,
@@ -100,7 +100,7 @@ function cachedEntryToSourceTest(
     score: entry.score,
     weight: item.weight ?? entry.weight,
     status: 'ok',
-    line: entry.line,
+    line: entry.line ?? item.activeLine,
   };
 }
 
@@ -110,7 +110,13 @@ function loadCachedSourceTests(
   const cache = readTVSourceTestCache();
   const tests: Record<string, SourceTestInfo> = {};
   for (const item of candidates) {
-    const entry = cache[makeTVSourceTestCacheKey(item.source, item.id)];
+    const line = item.activeLine || getActiveTVBoxBridgeLine(item)?.name;
+    const entry = findTVSourceTestCacheEntry(
+      cache,
+      item.source,
+      item.id,
+      line
+    );
     if (entry) tests[sourceKey(item)] = cachedEntryToSourceTest(entry, item);
   }
   return tests;
@@ -324,14 +330,10 @@ function TVDetailClient() {
       .then((data) => {
         if (generation !== generationRef.current) return;
         const cachedTests = loadCachedSourceTests(data.sources);
-        const ranked = sortSourcesByTests(data.sources, cachedTests);
         sourceTestsRef.current = cachedTests;
         setSourceTests(cachedTests);
         setDetail(data.detail);
         setSources(data.sources);
-        if (!selectedSourceKeyRef.current && ranked[0]) {
-          selectSourceKey(sourceKey(ranked[0]));
-        }
       })
       .catch((err) => {
         if (generation !== generationRef.current) return;
@@ -534,17 +536,29 @@ function TVDetailClient() {
     setSourceTests(nextTests);
     const scored = nextTests[sourceKey(item)];
     if (outcome.status === 'ok') {
-      writeTVSourceTestCache(item.source, item.id, {
-        quality: scored.quality,
-        loadSpeed: scored.loadSpeed,
-        pingTime: scored.pingTime,
-        bitrate: scored.bitrate,
-        score: scored.score,
-        weight: scored.weight,
-        line: scored.line,
-      });
+      writeTVSourceTestCache(
+        item.source,
+        item.id,
+        {
+          quality: scored.quality,
+          loadSpeed: scored.loadSpeed,
+          pingTime: scored.pingTime,
+          bitrate: scored.bitrate,
+          score: scored.score,
+          weight: scored.weight,
+          line: scored.line,
+        },
+        Date.now(),
+        item.activeLine
+      );
     } else {
       deleteTVSourceTestCache(item.source, item.id);
+    }
+    if (
+      outcome.status === 'fail' &&
+      selectedSourceKeyRef.current === sourceKey(item)
+    ) {
+      selectSourceKey(null);
     }
     setSources((current) =>
       current.map((candidate) =>
@@ -554,7 +568,7 @@ function TVDetailClient() {
     setDetail((current) =>
       current && sourceKey(current) === sourceKey(item) ? item : current
     );
-  }, []);
+  }, [selectSourceKey]);
 
   const testAllSources = useCallback(
     async (candidates: SearchResult[]) => {

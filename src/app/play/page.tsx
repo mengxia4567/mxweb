@@ -106,6 +106,7 @@ import {
   recommendationCacheKeys,
   setRecommendationCache,
 } from '@/lib/recommendations/cache';
+import { writeSearchCache } from '@/lib/search-client-cache';
 import { getIndexedDBVideoPlaybackUrl } from '@/lib/indexeddb-video-cache';
 import {
   convertSubtitleFileToVttObjectUrl,
@@ -483,28 +484,6 @@ function PlayPageClient() {
 
   // 网页全屏状态 - 控制导航栏的显示隐藏
   const [isWebFullscreen, setIsWebFullscreen] = useState(false);
-  // 原生全屏状态
-  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
-
-  // 监听浏览器原生全屏事件
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      const isFullscreen = !!document.fullscreenElement;
-      setIsNativeFullscreen(isFullscreen);
-    };
-
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
-    document.addEventListener('mozfullscreenchange', handleFullscreenChange);
-    document.addEventListener('MSFullscreenChange', handleFullscreenChange);
-
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
-      document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
-      document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
-    };
-  }, []);
 
   // 组件卸载时清理定时器
   useEffect(() => {
@@ -5885,13 +5864,16 @@ function PlayPageClient() {
       try {
         const matchTitle = (videoTitleRef.current || query).trim();
         const cacheKey = `search_cache_${query.trim()}_${matchTitle}${isSpecialSourceContext() ? '_special' : ''}`;
-        const payload: SearchCachePayload = {
-          status: 'complete',
-          results,
-          query: query.trim(),
-          updatedAt: Date.now(),
-        };
-        sessionStorage.setItem(cacheKey, JSON.stringify(payload));
+        writeSearchCache({
+          storage: window.sessionStorage,
+          key: cacheKey,
+          payload: {
+            status: 'complete',
+            results,
+            query: query.trim(),
+            updatedAt: Date.now(),
+          } satisfies SearchCachePayload,
+        });
       } catch (error) {
         console.error('[Play] 写入缓存失败:', error);
       }
@@ -9886,47 +9868,6 @@ function PlayPageClient() {
             // 清理函数
             artPlayerRef.current.on('destroy', () => {
               observer.disconnect();
-            });
-          }
-
-          // iOS 设备：监听屏幕方向变化，自动调整全屏状态
-          if (isIOS && artPlayerRef.current) {
-            const handleOrientationChange = () => {
-              if (!artPlayerRef.current) return;
-
-              // 获取当前屏幕方向
-              const isLandscape = window.matchMedia('(orientation: landscape)').matches;
-              const isPortrait = window.matchMedia('(orientation: portrait)').matches;
-
-              console.log('[iOS] 屏幕方向变化:', {
-                isLandscape,
-                isPortrait,
-                fullscreenWeb: artPlayerRef.current.fullscreenWeb
-              });
-
-              // 如果在网页全屏状态下旋转到横屏，切换到正常全屏
-              if (artPlayerRef.current.fullscreenWeb && isLandscape) {
-                console.log('[iOS] 横屏模式：从网页全屏切换到正常全屏');
-                // 先退出网页全屏
-                artPlayerRef.current.fullscreenWeb = false;
-                // 延迟一下再进入正常全屏，确保布局已更新
-                setTimeout(() => {
-                  if (artPlayerRef.current) {
-                    artPlayerRef.current.fullscreenWeb = true;
-                  }
-                }, 100);
-              }
-            };
-
-            // 监听屏幕方向变化
-            window.addEventListener('orientationchange', handleOrientationChange);
-            // 也监听 resize 事件（某些设备上更可靠）
-            window.addEventListener('resize', handleOrientationChange);
-
-            // 清理函数
-            artPlayerRef.current.on('destroy', () => {
-              window.removeEventListener('orientationchange', handleOrientationChange);
-              window.removeEventListener('resize', handleOrientationChange);
             });
           }
 
